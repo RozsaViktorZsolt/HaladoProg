@@ -1,0 +1,8 @@
+streamlit>=1.56
+ultralytics
+easyocr
+opencv-python-headless
+folium
+pandas
+torch
+torchvision

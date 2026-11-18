@@ -1,58 +1,58 @@
-# Autonóm parkolóellenőrzés Kecskeméten
+
+# Kecskeméti autonóm parkolóellenőrzés
 
 Haladó Programozás beadandó, 5. félév. Készítette Rózsa Viktor Zsolt.
 
-A Streamlit alkalmazás kameraképről azonosítja a járművet, rendszám alapján ellenőrzi a parkolójegyet, és helyenként naplózza a döntést. A jegyek kézzel rögzíthetők. A térképen a nyilvántartott járművek és a járőrrobot pozíciója látható. A megjelenített díjak és bírságok a beadandó szimulációs szabályai.
+A Streamlit alkalmazás feltöltött járműfotókat ellenőriz, parkolójegyeket kezel, és térképen jeleníti meg a járművek helyét. A díjak és bírságok a beadandó szimulációs szabályai.
 
-## Telepítés és indítás
+## Telepítés
 
-A parancsokat a projekt gyökérmappájában, Python 3.12 környezetben futtasd.
+A projekt gyökérmappájában, Python 3.12 környezetben futtasd a következő parancsokat.
 
-```powershell
+~~~powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m streamlit run app.py
-```
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
+~~~
 
-Az alkalmazás címe [http://localhost:8501](http://localhost:8501). Az első képfeldolgozáshoz internetkapcsolat kell a YOLOv8n, a MobileNetV2 és az EasyOCR modellfájljainak letöltéséhez. Az OpenStreetMap térképcsempék a böngészőben töltődnek be.
+A helyi alkalmazás a [localhost:8501](http://localhost:8501) címen érhető el. A YOLOv8n, a MobileNetV2 és az EasyOCR első betöltéséhez internetkapcsolat kell. A térképcsempéket a böngésző tölti be az OpenStreetMap szolgáltatásából.
 
-## Induló adatok
+## Adatbázis és képimport
 
-Az alkalmazás az első indításkor ABC-sorrendben feldolgozza az öt mellékelt képet. A jegyek érvényességi ideje a sikeres feldolgozás időpontjához viszonyul. A képeken olvasható rendszám kerül a nyilvántartásba. Ha az OCR nem tud rendszámot azonosítani, az induló sor üres rendszámmezővel jelenik meg.
+Indításkor a gyökérmappában található JPG, JPEG, PNG és WebP fájlok átkerülnek a kepek mappába. Névütközéskor a fájlnév számozott utótagot kap. A parkolo_jegyek.csv első létrehozásakor az alkalmazás a teljes képmappát név szerint rendezi, majd minden képet feldolgoz.
 
-| Kép | Hely | Szélesség | Hosszúság | Induló jegy |
-|---|---|---:|---:|---|
-| `auto.jpg` | A1 | 46.9073 | 19.6917 | Érvényes, +2 óra |
-| `brumm.jpg` | A2 | 46.9068 | 19.6925 | Zöld rendszámnál díjmentes, egyébként +3 óra |
-| `kocs.jpg` | A3 | 46.9078 | 19.6908 | Nincs jegy, 0 Ft fizetett díj |
-| `zoldrendszam.png` | B1 | 46.9125 | 19.6980 | Lejárt, −1 óra |
-| `zoldrendszam2.png` | B2 | 46.9020 | 19.6850 | Érvényes, +2 óra |
+| Kép sorszáma | Hely | GPS | Kezdő jegy |
+|---|---|---|---|
+| 1. | A1 | 46.9073, 19.6917 | +2 óra, 1 200 Ft |
+| 2. | A2 | 46.9068, 19.6925 | +3 óra, 1 800 Ft. Zöld rendszámmal +4 óra, 0 Ft |
+| 3. | A3 | 46.9078, 19.6908 | Nincs jegy, 0 Ft |
+| 4. | B1 | 46.9125, 19.6980 | −1 óra, 300 Ft |
+| 5. | B2 | 46.9020, 19.6850 | +2 óra, 600 Ft |
 
-A jegy állapotát és a rendszám színét külön mező tárolja. Ellenőrzéskor a zöld rendszám mentessége elsőbbséget élvez a jegy állapotával szemben.
+A további induló képek a következő szabad A zónás helyre kerülnek. Az utólagos importnál a célzóna kiválasztható. Az új, normál rendszámú jármű jegy nélkül kerül a nyilvántartásba, a zöld rendszámú díjmentes. Az import a normalizált rendszám alapján kihagyja a már nyilvántartott járműveket, az olvashatatlan új rendszámokat pedig jelzi. Az első öt hely mindkét zónában rögzített GPS-pontot kap, a további helyek koordinátái determinisztikus eltolásból származnak.
 
-## Használat
+## Felület
 
-- **Rendszam Ellenorzes (Kamera)**. A járőr aktuális parkolóhelyén kamerával vagy feltöltött képpel ellenőrizhetsz egy járművet. Az **Összes rögzített jármű ellenőrzése** gomb közös időpontban értékeli az adatbázis összes sorát, képfeldolgozás nélkül. Az eredmények táblázatban jelennek meg, és bekerülnek a naplóba.
-- **Jegyvaltas es Uj Jarmu**. Add meg a rendszámot, a zónát, az időtartamot és a járműtípust. Utólagos képimporthoz másold a JPG, JPEG, PNG vagy WebP fájlokat a `kepek/` mappába, válassz zónát, és kattints az **Új képek beolvasása** gombra. A felismert új rendszámokat a rendszer jegy nélkül rögzíti, a zöld rendszámúakat díjmentesként. A korábban rögzített rendszámokat az import átugorja.
-- **Zonaterkep (Kecskemet)**. Az autóikonra kattintva látható a rendszám, a járműtípus, a zóna, a parkolóhely és az ellenőrzéskori jegyállapot. A robotot kék kör jelöli. A járőr az oldalsávban léptethető.
-- **Jarorozesi Naplo**. Megmutatja a kamera és a teljes lista ellenőrzéseit. A napló zónánként szűrhető.
-
-Az új jármű a választott zóna következő szabad helyét kapja. A koordináta az adott helyhez tartozik, azonos zónában történő jegymegújításkor megmarad. Az első öt hely koordinátái zónánként rögzítettek. A további szimulált helyeket a rendszer állandó koordinátarácsból osztja ki.
+- **Kepalapu Ellenorzes**. Válassz zónát, tölts fel egy járműfotót, majd nézd meg a rendszámot, a döntést és az összeget. A nyers OCR-szöveg lenyitható.
+- **Flottaellenorzes**. Egy futásban értékeli az összes nyilvántartott járművet, megjeleníti az összesítést, és rögzíti a döntéseket a naplóban.
+- **Jegyvaltas es Nyilvantartas**. Jegyet rögzíthetsz, megújíthatsz, lejárt jegyet szimulálhatsz, illetve új fotókat olvashatsz be.
+- **Zonaterkep (Kecskemet)**. A zónakörök és az autóikonok a nyilvántartott helyeket mutatják. Az ikonra kattintva megnyílnak a jármű adatai.
+- **Jarorozesi Naplo**. A napló megtekinthető, zónánként szűrhető és teljes CSV-ként letölthető. Az ürítés külön megerősítést igényel.
 
 | Zóna | Óradíj | Lejárt jegy | Hiányzó jegy |
 |---|---:|---:|---:|
 | A | 600 Ft | 10 000 Ft | 18 000 Ft |
 | B | 300 Ft | 5 000 Ft | 9 000 Ft |
 
-Zöld rendszám esetén mindkét zónában 0 Ft a parkolási díj és a bírság.
+Zöld rendszám esetén a rendszer 0 Ft bírságot alkalmaz. Az olvashatatlan normál rendszám kézi ellenőrzést igényel.
 
-## Felépítés és tárolás
+## Modulok
 
 | Fájl | Szerep |
 |---|---|
-| `ai_pipeline.py` | Járműdetektálás YOLOv8n-nel, járműtípus-becslés MobileNetV2-vel, rendszámfelismerés EasyOCR-rel és színvizsgálat OpenCV-vel |
-| `database.py` | Induló adatok, jegyek, helyfoglalás, képimport és CSV-tárolás |
-| `robot_logic.py` | Járőrpozíció, jegykiértékelés és naplóbejegyzések előállítása |
-| `app.py` | Streamlit felület és Folium-térkép |
+| ai_pipeline.py | Képdekódolás, járműdetektálás, kategorizálás, rendszámfelismerés és zöld tábla azonosítása |
+| database.py | CSV-tárolás, induló adatok, helyfoglalás és képimport |
+| robot_logic.py | Tarifák, az egyedi és flottaszintű ellenőrzés szabályai, naplóbejegyzések |
+| app.py | Streamlit felület, feltöltés, adatbázisnézet és Folium-térkép |
 
-A `parkolo_jegyek.csv` a parkolóhelyet, a zónát, a GPS-koordinátákat, a rendszámot, a járműtípust, a zöld rendszám jelölését, a jegy állapotát, az időpontokat és a fizetett összeget tárolja. A `robot_jarorat_log.csv` minden ellenőrzéshez külön sort tartalmaz. A két CSV helyben keletkezik.
+A két CSV helyben keletkezik. A járőrnapló ürítése a jegynyilvántartást nem érinti.

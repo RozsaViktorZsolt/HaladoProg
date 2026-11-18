@@ -1,96 +1,95 @@
 
 from datetime import datetime
 
-from database import PARKING_ZONES, get_all_tickets, normalize_plate, save_patrol_log
+from database import append_log, get_all_tickets, get_ticket_by_plate, normalize_plate
 
 
-class ParkingRobot:
-    def __init__(self):
-        self.hely = "A1"
-
-    def pozicio(self, jegyek):
-        return next((jegy for jegy in jegyek if jegy["hely"] == self.hely), jegyek[0])
-
-    def kovetkezo_hely(self, jegyek):
-        rendezett = sorted(jegyek, key=lambda jegy: (jegy["zona"], len(jegy["hely"]), jegy["hely"]))
-        aktualis = rendezett.index(self.pozicio(jegyek))
-        kovetkezo = (aktualis + 1) % len(rendezett)
-        self.hely = rendezett[kovetkezo]["hely"]
+ZONE_RULES = {
+    "A": {"nev": "A Zona (Belvaros)", "oradij": 600, "birsag_lejart": 10000, "birsag_hianyzo": 18000},
+    "B": {"nev": "B Zona (Kulvaros)", "oradij": 300, "birsag_lejart": 5000, "birsag_hianyzo": 9000},
+}
 
 
-def parkolas_kiertekeles(jegy, zona, most, is_green=False):
-    dijak = PARKING_ZONES[zona]
-    if is_green or (jegy and jegy["is_green"]):
-        return "Díjmentes (zöld rendszám)", 0, "mentes"
-    if not jegy or jegy["jegy_statusz"] == "Nincs jegy" or not jegy["lejarati_ido"]:
-        return "Nincs jegy", dijak["birsag_hianyzo"], "hianyzo"
+def ticket_price(zone, duration_hours, is_green):
+    return 0 if is_green else ZONE_RULES[zone]["oradij"] * abs(duration_hours)
+
+
+def _jegy_dontes(jegy, rendszam, zold, zona, most):
+    tarifak = ZONE_RULES[zona]
+    if zold:
+        return "OK", "Díjmentes", "Környezetkímélő mentesség", 0
+    if not normalize_plate(rendszam):
+        return "UNREADABLE", "Nem olvasható", "Kézi ellenőrzés szükséges.", 0
+    if not jegy or jegy["jegy_statusz"] == "Nincs jegy" or jegy["lejarati_ido"] in ("", "-"):
+        return "MISSING", "Nincs jegy", "A járműhöz nincs parkolójegy.", tarifak["birsag_hianyzo"]
 
     try:
         lejarat = datetime.fromisoformat(jegy["lejarati_ido"])
     except ValueError:
-        return "Érvénytelen lejárati adat", dijak["birsag_hianyzo"], "hianyzo"
-    ellenorzes_ideje = most.astimezone(lejarat.tzinfo) if lejarat.tzinfo else most
+        return "MISSING", "Hiányzó jegy", "A jegy lejárati adata érvénytelen.", tarifak["birsag_hianyzo"]
+    ellenorzes = most.astimezone(lejarat.tzinfo) if lejarat.tzinfo else most
     if jegy["zona"] != zona:
-        return "Másik zónára váltott jegy", dijak["birsag_lejart"], "lejart"
-    if lejarat <= ellenorzes_ideje:
-        return "Lejárt", dijak["birsag_lejart"], "lejart"
-    return "Érvényes", 0, "ervenyes"
+        return "EXPIRED", "Másik zónára váltott jegy", "A jegy csak a vásárlás zónájában használható.", tarifak["birsag_lejart"]
+    if lejarat <= ellenorzes:
+        return "EXPIRED", "Lejárt jegy", "A jegy érvényességi ideje lejárt.", tarifak["birsag_lejart"]
+    return "OK", "Érvényes jegy", "A parkolójegy érvényes.", 0
 
 
-def _naplosor(most, zona, hely, rendszam, tipus, zold, allapot, birsag):
+def _dontes(jegy, plate, vehicle_type, is_green, zone, spot, most):
+    zold = bool(is_green or (jegy and jegy["is_green"]))
+    kod, cimke, indok, birsag = _jegy_dontes(jegy, plate, zold, zone, most)
+    hely = jegy["hely"] if (not spot or spot == "-") and jegy and jegy["zona"] == zone else spot or "-"
     return {
-        "idobelyeg": most.isoformat(sep=" ", timespec="seconds"),
-        "zona": zona,
-        "parkolohely_id": hely,
-        "rendszam": rendszam or "",
-        "jarmu_tipusa": tipus or "Ismeretlen",
-        "zold_rendszam": "Igen" if zold else "Nem",
-        "dontes": allapot,
-        "birsag_osszeg": birsag,
+        "status_code": kod,
+        "status_label": cimke,
+        "fine_amount": birsag,
+        "reason": indok,
+        "zone_name": ZONE_RULES[zone]["nev"],
+        "zone": zone,
+        "plate": jegy["rendszam"] if jegy else plate or "Nem olvasható",
+        "vehicle_type": vehicle_type,
+        "is_green": zold,
+        "spot": hely,
+        "expires_at": (jegy["lejarati_ido"] or "-") if jegy else "-",
     }
 
 
-def osszes_auto_ellenorzese():
-    most = datetime.now()
-    naplo, eredmenyek = [], []
-    for jegy in get_all_tickets():
-        zona = jegy["zona"]
-        allapot, birsag, kategoria = parkolas_kiertekeles(jegy, zona, most)
-        naplo.append(_naplosor(
-            most, zona, jegy["hely"], jegy["rendszam"], jegy["jarmu_tipus"], jegy["is_green"], allapot, birsag,
-        ))
-        eredmenyek.append({
-            "Parkolóhely": jegy["hely"],
-            "Zóna": zona,
-            "Rendszám": jegy["rendszam"] or "Nem olvasható",
-            "Járműtípus": jegy["jarmu_tipus"],
-            "Zöld rendszám": "Igen" if jegy["is_green"] else "Nem",
-            "Jegy állapota": allapot,
-            "Lejárat": jegy["lejarati_ido"],
-            "Bírság (Ft)": birsag,
-            "kategoria": kategoria,
-        })
-
-    save_patrol_log(naplo)
-    return eredmenyek
+def _naplosor(dontes, most):
+    return {
+        "idobelyeg": most.isoformat(sep=" ", timespec="seconds"),
+        "zona": dontes["zone"],
+        "parkolohely_id": dontes["spot"],
+        "rendszam": dontes["plate"],
+        "jarmu_tipusa": dontes["vehicle_type"],
+        "zold_rendszam": "Igen" if dontes["is_green"] else "Nem",
+        "dontes": dontes["status_label"],
+        "birsag_osszeg": dontes["fine_amount"],
+    }
 
 
-def kamera_ellenorzes(ai, pozicio):
-    most = datetime.now()
-    zona = pozicio["zona"]
-    rendszam = normalize_plate(ai["plate"])
-    jegy = None
-    if rendszam:
-        jegy = next(
-            (sor for sor in get_all_tickets() if normalize_plate(sor["rendszam"]) == rendszam),
-            None,
+class ParkingRobot:
+    def evaluate_single(self, plate, vehicle_type, is_green, zone, spot="-", write_log=True):
+        if zone not in ZONE_RULES:
+            raise ValueError("Ismeretlen parkolási zóna.")
+        most = datetime.now()
+        jegy = get_ticket_by_plate(plate)
+        dontes = _dontes(jegy, plate, vehicle_type, is_green, zone, spot, most)
+        if write_log:
+            append_log(_naplosor(dontes, most))
+        return dontes
+
+    def evaluate_ticket(self, jegy, most):
+        return _dontes(
+            jegy, jegy["rendszam"], jegy["jarmu_tipus"], jegy["is_green"], jegy["zona"], jegy["hely"], most,
         )
-    zold = ai["is_green"] or bool(jegy and jegy["is_green"])
-    if rendszam:
-        allapot, birsag, _ = parkolas_kiertekeles(jegy, zona, most, zold)
-    else:
-        allapot, birsag = "Nem olvasható rendszám. Kézi ellenőrzés szükséges.", 0
-    save_patrol_log([_naplosor(
-        most, zona, pozicio["hely"], ai["plate"], ai["vehicle_type"], zold, allapot, birsag,
-    )])
-    return allapot, birsag
+
+    def audit_entire_fleet(self):
+        most = datetime.now()
+        eredmenyek = [self.evaluate_ticket(jegy, most) for jegy in get_all_tickets()]
+        append_log([_naplosor(dontes, most) for dontes in eredmenyek])
+        return eredmenyek, {
+            "checked": len(eredmenyek),
+            "regular": sum(sor["status_code"] == "OK" for sor in eredmenyek),
+            "fined": sum(sor["fine_amount"] > 0 for sor in eredmenyek),
+            "total_fines": sum(sor["fine_amount"] for sor in eredmenyek),
+        }

@@ -9,33 +9,15 @@ from threading import RLock
 
 
 PROJEKT_MAPPA = Path(__file__).resolve().parent
-KEPEK_MAPPA = PROJEKT_MAPPA / "kepek"
-PARKOLO_JEGYEK_FAJL = PROJEKT_MAPPA / "parkolo_jegyek.csv"
-LOG_FAJL = PROJEKT_MAPPA / "robot_jarorat_log.csv"
-KEP_KITERJESZTESEK = (".jpg", ".jpeg", ".png", ".webp")
-ALAP_KEPEK = ("auto.jpg", "brumm.jpg", "kocs.jpg", "zoldrendszam.png", "zoldrendszam2.png")
+PARKOLO_JEGYEK_FAJL = "parkolo_jegyek.csv"
+LOG_FAJL = "robot_jarorat_log.csv"
+KEPEK_MAPPA = "kepek"
+KEP_KITERJESZTESEK = {".jpg", ".jpeg", ".png", ".webp"}
 TERKEP_KOZEPPONT = (46.9073, 19.6917)
-PARKING_ZONES = {
-    "A": {
-        "nev": "Kecskemét belváros",
-        "oradij": 600,
-        "birsag_lejart": 10000,
-        "birsag_hianyzo": 18000,
-        "sugar": 550,
-        "uj_helyek_kozepe": TERKEP_KOZEPPONT,
-    },
-    "B": {
-        "nev": "Kecskemét külső övezet",
-        "oradij": 300,
-        "birsag_lejart": 5000,
-        "birsag_hianyzo": 9000,
-        "sugar": 1600,
-        "uj_helyek_kozepe": (46.9135, 19.7015),
-    },
-}
+ZONA_SUGARAK = {"A": 550, "B": 1600}
 FIX_HELYEK = {
-    "A": ((46.9073, 19.6917), (46.9068, 19.6925), (46.9078, 19.6908), (46.9062, 19.6905), (46.9085, 19.6940)),
-    "B": ((46.9125, 19.6980), (46.9020, 19.6850), (46.9128, 19.6988), (46.9110, 19.6958), (46.9135, 19.6998)),
+    "A": ((46.9073, 19.6917), (46.9068, 19.6925), (46.9078, 19.6908), (46.9062, 19.6912), (46.9081, 19.6921)),
+    "B": ((46.9125, 19.6980), (46.9020, 19.6850), (46.9110, 19.6865), (46.9035, 19.6970), (46.9132, 19.6920)),
 }
 JEGY_FEJLEC = (
     "hely", "zona", "lat", "lon", "rendszam", "jarmu_tipus", "is_green",
@@ -45,23 +27,26 @@ LOG_FEJLEC = (
     "idobelyeg", "zona", "parkolohely_id", "rendszam", "jarmu_tipusa",
     "zold_rendszam", "dontes", "birsag_osszeg",
 )
-_NINCS = "Nincs jegy"
-_MENTES = "Díjmentes (zöld rendszám)"
+NEM_OLVASHATO = "Nem olvasható"
 _ZAR = RLock()
 
 
 def normalize_plate(plate):
-    return re.sub(r"[^A-Z0-9]", "", str(plate or "").upper())
+    nyers = str(plate or "").strip()
+    if nyers.casefold() == NEM_OLVASHATO.casefold():
+        return ""
+    return re.sub(r"[^A-Z0-9]", "", nyers.upper())
 
 
 def _format_plate(plate):
-    rendszam = normalize_plate(plate)
-    if re.fullmatch(r"[A-Z]{4}[0-9]{3}", rendszam):
-        return f"{rendszam[:2]}-{rendszam[2:4]}-{rendszam[4:]}"
-    for betuk in (3, 4):
-        if len(rendszam) == 6 and rendszam[:betuk].isalpha() and rendszam[betuk:].isdigit():
-            return f"{rendszam[:betuk]}-{rendszam[betuk:]}"
-    return rendszam
+    if not plate:
+        return NEM_OLVASHATO
+    if re.fullmatch(r"[A-Z]{4}[0-9]{3}", plate):
+        return f"{plate[:2]}-{plate[2:4]}-{plate[4:]}"
+    if re.fullmatch(r"(?:[A-Z]{3}[0-9]{3}|[A-Z]{4}[0-9]{2})", plate):
+        elvalaszto = 3 if plate[3].isdigit() else 4
+        return f"{plate[:elvalaszto]}-{plate[elvalaszto:]}"
+    return plate
 
 
 def _olvas_csv(fajl):
@@ -88,24 +73,12 @@ def _ir_csv(fajl, fejlec, sorok):
 
 def get_all_tickets():
     with _ZAR:
-        fejlec, sorok = _olvas_csv(PARKOLO_JEGYEK_FAJL)
-        if fejlec and fejlec != JEGY_FEJLEC:
-            szukseges = set(JEGY_FEJLEC) - {"hely", "is_green"}
-            if not szukseges.issubset(fejlec) or not {"hely", "parkolohely"}.intersection(fejlec):
-                raise ValueError("A parkolójegyek CSV-fejléce nem használható.")
-            for sor in sorok:
-                sor["hely"] = sor.get("hely") or sor.get("parkolohely")
-                if "is_green" not in fejlec:
-                    statusz = sor["jegy_statusz"].casefold()
-                    sor["is_green"] = str("zöld" in statusz or "ingyenes" in statusz).lower()
-            sorok = [{mezo: sor[mezo] for mezo in JEGY_FEJLEC} for sor in sorok]
-            _ir_csv(PARKOLO_JEGYEK_FAJL, JEGY_FEJLEC, sorok)
-
+        fejlec, sorok = _olvas_csv(PROJEKT_MAPPA / PARKOLO_JEGYEK_FAJL)
+    if fejlec and fejlec != JEGY_FEJLEC:
+        raise ValueError("A parkolójegyek CSV-fejléce nem használható.")
     return [
         {
-            **sor,
-            "lat": float(sor["lat"]),
-            "lon": float(sor["lon"]),
+            **sor, "lat": float(sor["lat"]), "lon": float(sor["lon"]),
             "is_green": sor["is_green"].strip().casefold() in {"true", "1", "igen"},
             "fizetett_osszeg": int(sor["fizetett_osszeg"] or 0),
         }
@@ -113,177 +86,176 @@ def get_all_tickets():
     ]
 
 
+def get_ticket_by_plate(plate, tickets=None):
+    rendszam = normalize_plate(plate)
+    if not rendszam:
+        return None
+    sorok = get_all_tickets() if tickets is None else tickets
+    return next((sor for sor in sorok if normalize_plate(sor["rendszam"]) == rendszam), None)
+
+
 def _kovetkezo_hely(zona, sorok):
     elfoglalt_helyek = {sor["hely"] for sor in sorok}
     elfoglalt_pontok = {(sor["lat"], sor["lon"]) for sor in sorok}
-    index = 1
-    for lat, lon in FIX_HELYEK[zona]:
+    lat0, lon0 = TERKEP_KOZEPPONT if zona == "A" else (46.9135, 19.7015)
+    eltol = sorted(product(range(-8, 9), repeat=2), key=lambda pont: pont[0] ** 2 + pont[1] ** 2)
+    pontok = dict.fromkeys((
+        *FIX_HELYEK[zona],
+        *((round(lat0 + x * 0.00015, 6), round(lon0 + y * 0.00022, 6)) for x, y in eltol),
+    ))
+    for index, (lat, lon) in enumerate(pontok, 1):
         hely = f"{zona}{index}"
         if hely not in elfoglalt_helyek and (lat, lon) not in elfoglalt_pontok:
             return hely, lat, lon
-        index += 1
-
-    lat0, lon0 = PARKING_ZONES[zona]["uj_helyek_kozepe"]
-    racspontok = sorted(product(range(-8, 9), repeat=2), key=lambda pont: pont[0] ** 2 + pont[1] ** 2)
-    for dlat, dlon in racspontok:
-        lat = round(lat0 + dlat * 0.00015, 6)
-        lon = round(lon0 + dlon * 0.00022, 6)
-        if (lat, lon) in FIX_HELYEK[zona]:
-            continue
-        hely = f"{zona}{index}"
-        if hely not in elfoglalt_helyek and (lat, lon) not in elfoglalt_pontok:
-            return hely, lat, lon
-        index += 1
-
     raise ValueError(f"A(z) {zona} zónában elfogytak a kijelölt parkolóhelyek.")
 
 
-def _jegy_sor(pozicio, zona, rendszam, tipus, zold, orak, most):
+def _jegy_sor(pozicio, zona, plate, tipus, zold, orak, osszeg, most):
     hely, lat, lon = pozicio
-    vasarlas = None
-    lejarat = None
-    osszeg = 0
     if orak == 0:
-        statusz = _NINCS
-    elif orak is None:
-        statusz = _MENTES
-    elif orak < 0:
-        lejarat = most + timedelta(hours=orak)
-        vasarlas = lejarat - timedelta(hours=1)
-        osszeg = PARKING_ZONES[zona]["oradij"]
-        statusz = "Lejárt"
+        statusz, vasarlas, lejarat = "Nincs jegy", "-", "-"
     else:
-        vasarlas = most
-        lejarat = most + timedelta(hours=orak)
-        osszeg = orak * PARKING_ZONES[zona]["oradij"]
-        statusz = "Érvényes"
+        lejarat_ido = most + timedelta(hours=orak)
+        vasarlas_ido = lejarat_ido - timedelta(hours=1) if orak < 0 else most
+        vasarlas = vasarlas_ido.isoformat(sep=" ", timespec="seconds")
+        lejarat = lejarat_ido.isoformat(sep=" ", timespec="seconds")
+        statusz = {-1: "Lejárt", 4: "Díjmentes"}.get(orak, "Érvényes")
 
     return {
-        "hely": hely,
-        "zona": zona,
-        "lat": lat,
-        "lon": lon,
-        "rendszam": _format_plate(rendszam),
-        "jarmu_tipus": tipus or "Ismeretlen",
-        "is_green": bool(zold),
-        "jegy_statusz": statusz,
-        "vasarlas_ideje": vasarlas.isoformat(sep=" ", timespec="seconds") if vasarlas else "",
-        "lejarati_ido": lejarat.isoformat(sep=" ", timespec="seconds") if lejarat else "",
-        "fizetett_osszeg": osszeg,
+        "hely": hely, "zona": zona, "lat": lat, "lon": lon, "rendszam": _format_plate(plate),
+        "jarmu_tipus": tipus, "is_green": bool(zold), "jegy_statusz": statusz,
+        "vasarlas_ideje": vasarlas, "lejarati_ido": lejarat, "fizetett_osszeg": osszeg,
     }
 
 
-def init_db_from_kepek_folder():
-    with _ZAR:
-        if get_all_tickets():
-            return
-        from ai_pipeline import analyze_vehicle_image
+def _kepek_rendezve(mappa):
+    return sorted(
+        (fajl for fajl in mappa.iterdir() if fajl.suffix.lower() in KEP_KITERJESZTESEK and fajl.is_file() and not fajl.is_symlink()),
+        key=lambda fajl: (fajl.name.casefold(), fajl.name),
+    )
 
-        fajlok = [KEPEK_MAPPA / nev for nev in sorted(ALAP_KEPEK, key=str.casefold)]
-        for fajl in fajlok:
-            if not fajl.is_file():
-                raise FileNotFoundError(f"Hiányzó induló kép ({fajl.name}).")
+
+def _rendez_kepeket():
+    celmappa = PROJEKT_MAPPA / KEPEK_MAPPA
+    if celmappa.resolve() != PROJEKT_MAPPA.resolve() / KEPEK_MAPPA:
+        raise ValueError("A képmappának a projekt gyökérmappájában kell lennie.")
+    celmappa.mkdir(exist_ok=True)
+    nevek = {fajl.name.casefold() for fajl in celmappa.iterdir()}
+    for fajl in _kepek_rendezve(PROJEKT_MAPPA):
+        nev = fajl.name
+        index = 2
+        while nev.casefold() in nevek:
+            nev = f"{fajl.stem}_{index}{fajl.suffix}"
+            index += 1
+        fajl.rename(celmappa / nev)
+        nevek.add(nev.casefold())
+    return celmappa
+
+
+def ensure_database_initialized(analyze_func):
+    with _ZAR:
+        kepek = _rendez_kepeket()
+        fajl = PROJEKT_MAPPA / PARKOLO_JEGYEK_FAJL
+        if fajl.exists():
+            return
 
         sorok = []
-        for i, fajl in enumerate(fajlok):
+        forgatokonyv = (("A", 2, 1200), ("A", 3, 1800), ("A", 0, 0), ("B", -1, 300), ("B", 2, 600))
+        most = datetime.now().replace(microsecond=0)
+        for index, kep in enumerate(_kepek_rendezve(kepek)):
             try:
-                ai = analyze_vehicle_image(fajl.read_bytes())
+                ai = analyze_func(str(kep))
             except (OSError, RuntimeError, ValueError) as hiba:
-                raise RuntimeError(f"Az induló kép feldolgozása sikertelen ({fajl.name}). {hiba}") from hiba
-            zona = "A" if i < 3 else "B"
-            index = i if zona == "A" else i - 3
-            pozicio = (f"{zona}{index + 1}", *FIX_HELYEK[zona][index])
-            orak = (2, None if ai["is_green"] else 3, 0, -1, 2)[i]
-            sorok.append((pozicio, zona, ai, orak))
-
-        most = datetime.now()
-        jegyek = [
-            _jegy_sor(pozicio, zona, ai["plate"], ai["vehicle_type"], ai["is_green"], orak, most)
-            for pozicio, zona, ai, orak in sorok
-        ]
-        _ir_csv(PARKOLO_JEGYEK_FAJL, JEGY_FEJLEC, jegyek)
+                raise RuntimeError(f"Az induló kép feldolgozása sikertelen ({kep.name}). {hiba}") from hiba
+            zold = ai["is_green_detected"]
+            zona, orak, osszeg = forgatokonyv[index] if index < len(forgatokonyv) else ("A", 0, 0)
+            if zold and (index == 1 or index >= len(forgatokonyv)):
+                orak, osszeg = 4, 0
+            sorok.append(_jegy_sor(
+                _kovetkezo_hely(zona, sorok), zona, normalize_plate(ai["plate_clean"]),
+                ai["vehicle_type"], zold, orak, osszeg, most,
+            ))
+        _ir_csv(fajl, JEGY_FEJLEC, sorok)
 
 
-def save_ticket(plate, vehicle_type, zone, duration_hours, is_green):
+def upsert_ticket(plate, vehicle_type, zone, duration_hours, is_green, *, paid_amount):
     rendszam = normalize_plate(plate)
     if not re.fullmatch(r"(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{4,10}", rendszam):
         raise ValueError("A rendszám 4–10 betűből és számból álljon.")
-    if zone not in PARKING_ZONES or not isinstance(duration_hours, int) or duration_hours < 1:
-        raise ValueError("Válassz érvényes zónát és pozitív óraszámot.")
+    if zone not in FIX_HELYEK or duration_hours not in (-1, 1, 2, 3):
+        raise ValueError("Válassz érvényes zónát és jegyidőtartamot.")
 
     with _ZAR:
         sorok = get_all_tickets()
-        meglevo = next((sor for sor in sorok if normalize_plate(sor["rendszam"]) == rendszam), None)
+        meglevo = get_ticket_by_plate(rendszam, sorok)
         if meglevo and meglevo["zona"] == zone:
             pozicio = meglevo["hely"], meglevo["lat"], meglevo["lon"]
         else:
             pozicio = _kovetkezo_hely(zone, sorok)
-        jegy = _jegy_sor(pozicio, zone, rendszam, vehicle_type, is_green, None if is_green else duration_hours, datetime.now())
+        jegy = _jegy_sor(
+            pozicio, zone, rendszam, vehicle_type, is_green,
+            4 if is_green else duration_hours, 0 if is_green else paid_amount, datetime.now(),
+        )
         if meglevo:
             meglevo.update(jegy)
         else:
             sorok.append(jegy)
-        _ir_csv(PARKOLO_JEGYEK_FAJL, JEGY_FEJLEC, sorok)
+        _ir_csv(PROJEKT_MAPPA / PARKOLO_JEGYEK_FAJL, JEGY_FEJLEC, sorok)
     return jegy
 
 
-def import_new_images(zona):
-    from ai_pipeline import analyze_vehicle_image
-
-    if zona not in PARKING_ZONES:
+def sync_new_images_from_kepek(analyze_func, zone):
+    if zone not in FIX_HELYEK:
         raise ValueError("Válassz érvényes zónát.")
+    with _ZAR:
+        jeloltek = _kepek_rendezve(_rendez_kepeket())
 
-    alap_nevek = set(ALAP_KEPEK)
-    jeloltek = sorted(
-        (
-            fajl for fajl in KEPEK_MAPPA.iterdir()
-            if fajl.is_file() and fajl.suffix.lower() in KEP_KITERJESZTESEK and fajl.name.casefold() not in alap_nevek
-        ),
-        key=lambda fajl: (fajl.name.casefold(), fajl.name),
-    )
     felismert, hibak = [], []
     for fajl in jeloltek:
         try:
-            ai = analyze_vehicle_image(fajl.read_bytes())
+            ai = analyze_func(str(fajl))
         except (OSError, RuntimeError, ValueError) as hiba:
             hibak.append(f"{fajl.name} feldolgozása sikertelen. {hiba}")
             continue
-        if not ai["plate"]:
+        rendszam = normalize_plate(ai["plate_clean"])
+        if rendszam:
+            felismert.append((rendszam, ai["vehicle_type"], ai["is_green_detected"]))
+        else:
             hibak.append(f"{fajl.name} képén nem olvasható rendszám.")
-            continue
-        felismert.append(ai)
 
     with _ZAR:
         sorok = get_all_tickets()
         rendszamok = {normalize_plate(sor["rendszam"]) for sor in sorok}
         uj_jegyek = []
         most = datetime.now()
-        for ai in felismert:
-            rendszam = normalize_plate(ai["plate"])
+        for rendszam, tipus, zold in felismert:
             if rendszam in rendszamok:
                 continue
-            pozicio = _kovetkezo_hely(zona, sorok)
-            orak = None if ai["is_green"] else 0
-            jegy = _jegy_sor(pozicio, zona, rendszam, ai["vehicle_type"], ai["is_green"], orak, most)
+            jegy = _jegy_sor(_kovetkezo_hely(zone, sorok), zone, rendszam, tipus, zold, 4 if zold else 0, 0, most)
             sorok.append(jegy)
             uj_jegyek.append(jegy)
             rendszamok.add(rendszam)
         if uj_jegyek:
-            _ir_csv(PARKOLO_JEGYEK_FAJL, JEGY_FEJLEC, sorok)
+            _ir_csv(PROJEKT_MAPPA / PARKOLO_JEGYEK_FAJL, JEGY_FEJLEC, sorok)
     return uj_jegyek, hibak
 
 
-def read_patrol_log():
+def get_logs():
     with _ZAR:
-        fejlec, sorok = _olvas_csv(LOG_FAJL)
-        if fejlec and fejlec != LOG_FEJLEC:
-            raise ValueError("A járőrnapló CSV-fejléce nem használható.")
+        fejlec, sorok = _olvas_csv(PROJEKT_MAPPA / LOG_FAJL)
+    if fejlec and fejlec != LOG_FEJLEC:
+        raise ValueError("A járőrnapló CSV-fejléce nem használható.")
     return [{**sor, "birsag_osszeg": int(sor["birsag_osszeg"])} for sor in sorok]
 
 
-def save_patrol_log(uj_sorok):
-    if not uj_sorok:
-        return
+def append_log(bejegyzesek):
+    if isinstance(bejegyzesek, dict):
+        bejegyzesek = [bejegyzesek]
+    if bejegyzesek:
+        with _ZAR:
+            _ir_csv(PROJEKT_MAPPA / LOG_FAJL, LOG_FEJLEC, [*get_logs(), *bejegyzesek])
+
+
+def clear_logs():
     with _ZAR:
-        sorok = read_patrol_log()
-        _ir_csv(LOG_FAJL, LOG_FEJLEC, [*sorok, *uj_sorok])
+        _ir_csv(PROJEKT_MAPPA / LOG_FAJL, LOG_FEJLEC, [])

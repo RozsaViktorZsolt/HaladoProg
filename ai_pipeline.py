@@ -1,274 +1,269 @@
 
-import io
 import re
-from functools import cache
+from math import ceil, floor
+from pathlib import Path
 from threading import Lock
 
 import cv2
 import easyocr
 import numpy as np
+import streamlit as st
 import torch
-from PIL import Image, ImageOps
+from PIL import Image
 from torchvision.models import MobileNet_V2_Weights, mobilenet_v2
 from ultralytics import YOLO
 
 
-JARMU_OSZTALYOK = {2: "Személyautó", 3: "Motorkerékpár", 5: "Busz", 7: "Teherautó"}
-AUTO_KATEGORIAK = {
-    "sports car": "Sportautó",
-    "racer": "Versenyautó",
-    "convertible": "Kabrió",
-    "minivan": "Kisbusz",
-    "pickup": "Pickup",
-    "jeep": "Terepjáró",
-    "limousine": "Limuzin",
-    "cab": "Taxi",
-    "ambulance": "Mentőautó",
-    "beach wagon": "Kombi",
-    "police van": "Rendőrautó",
+JARMU_OSZTALYOK = {2: "Személyautó", 3: "Motorkerékpár", 5: "Autóbusz", 7: "Teherautó"}
+IMAGENET_KATEGORIAK = {
+    "sports car": "Személyautó", "racer": "Személyautó", "convertible": "Személyautó",
+    "beach wagon": "Személyautó", "limousine": "Személyautó", "cab": "Személyautó",
+    "jeep": "Személyautó", "grille": "Személyautó", "car wheel": "Személyautó",
+    "minivan": "Furgon", "minibus": "Furgon", "ambulance": "Furgon", "police van": "Furgon",
+    "pickup": "Személyautó", "tow truck": "Teherautó", "moving van": "Teherautó",
+    "garbage truck": "Teherautó", "trailer truck": "Teherautó", "fire engine": "Teherautó",
+    "school bus": "Autóbusz", "trolleybus": "Autóbusz",
+    "moped": "Motorkerékpár", "motor scooter": "Motorkerékpár",
 }
 OCR_KARAKTEREK = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
-BETU_CSERE = str.maketrans("015268", "OISZGB")
-SZAM_CSERE = str.maketrans("OISZGBQD", "01526800")
-ZOLD_ALSO = np.array([33, 32, 45], dtype=np.uint8)
-ZOLD_FELSO = np.array([88, 255, 255], dtype=np.uint8)
+BETU_CSERE = str.maketrans("0185", "OIBS")
+SZAM_CSERE = str.maketrans("OIZSB", "01258")
+ZOLD_ALSO = (25, 30, 40)
+ZOLD_FELSO = (95, 255, 255)
 _AI_ZAR = Lock()
 
 
-@cache
+@st.cache_resource(show_spinner=False)
 def _betolt_yolo():
     return YOLO("yolov8n.pt")
 
 
-@cache
+@st.cache_resource(show_spinner=False)
 def _betolt_mobilenet():
-    weights = MobileNet_V2_Weights.IMAGENET1K_V1
+    weights = MobileNet_V2_Weights.DEFAULT
     return mobilenet_v2(weights=weights).eval(), weights.transforms(), weights.meta["categories"]
 
 
-@cache
+@st.cache_resource(show_spinner=False)
 def _betolt_easyocr():
-    return easyocr.Reader(["hu", "en"], gpu=torch.cuda.is_available(), verbose=False)
+    return easyocr.Reader(["en"], gpu=False, verbose=False)
 
 
-@cache
-def _betolt_latin_alap():
-    return easyocr.Reader(["en"], gpu=torch.cuda.is_available(), detector=False, verbose=False)
+def _dekodol(image_source):
+    if isinstance(image_source, str):
+        image_source = Path(image_source).read_bytes()
+    if not isinstance(image_source, bytes) or not image_source:
+        raise ValueError("Adj meg egy képfájl-elérési utat vagy nem üres bájtsorozatot.")
+    try:
+        kep = cv2.imdecode(np.frombuffer(image_source, dtype=np.uint8), cv2.IMREAD_COLOR)
+    except cv2.error as hiba:
+        raise ValueError("A kép nem dekódolható.") from hiba
+    if kep is None:
+        raise ValueError("A kép nem dekódolható.")
+    return kep
 
 
 def _jarmu_kivagasa(kep):
-    bgr = cv2.cvtColor(np.asarray(kep), cv2.COLOR_RGB2BGR)
-    boxes = _betolt_yolo().predict(bgr, classes=list(JARMU_OSZTALYOK), verbose=False)[0].boxes
-    if not len(boxes):
-        return None, None
-
-    kep_kozepe = np.array(kep.size) / 2
-
-    def pontszam(box):
+    h, w = kep.shape[:2]
+    eredmeny = _betolt_yolo().predict(kep, classes=list(JARMU_OSZTALYOK), verbose=False)[0]
+    jeloltek = []
+    for box in eredmeny.boxes:
         x1, y1, x2, y2 = box.xyxy[0].tolist()
-        terulet = (x2 - x1) * (y2 - y1)
-        tavolsag = np.linalg.norm((np.array([(x1 + x2) / 2, (y1 + y2) / 2]) - kep_kozepe) / kep_kozepe)
-        return float(box.conf[0]) * terulet / (1 + tavolsag)
+        x1, y1 = max(0, floor(x1)), max(0, floor(y1))
+        x2, y2 = min(w, ceil(x2)), min(h, ceil(y2))
+        if x2 > x1 and y2 > y1:
+            jeloltek.append(((x2 - x1) * (y2 - y1), x1, y1, x2, y2, int(box.cls[0])))
+    if not jeloltek:
+        return kep, None
+    _, x1, y1, x2, y2, osztaly = max(jeloltek, key=lambda jelolt: jelolt[0])
+    return kep[y1:y2, x1:x2], osztaly
 
-    box = max(boxes, key=pontszam)
-    x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
-    if x2 <= x1 or y2 <= y1:
-        return None, None
-    return kep.crop((x1, y1, x2, y2)), int(box.cls[0])
 
-
-def _jarmu_tipus(kep, osztaly):
-    if osztaly != 2:
-        return JARMU_OSZTALYOK.get(osztaly, "Ismeretlen")
+def _jarmu_tipus(rgb, osztaly):
     model, transform, categories = _betolt_mobilenet()
     with torch.inference_mode():
-        valoszinuseg, index = model(transform(kep).unsqueeze(0))[0].softmax(0).max(dim=0)
-    if float(valoszinuseg) >= 0.45:
-        return AUTO_KATEGORIAK.get(categories[int(index)], JARMU_OSZTALYOK[osztaly])
-    return JARMU_OSZTALYOK[osztaly]
+        bizalom, index = model(transform(Image.fromarray(rgb)).unsqueeze(0))[0].softmax(0).max(dim=0)
+    kategorianev = IMAGENET_KATEGORIAK.get(categories[int(index)])
+    if kategorianev == "Személyautó" or (kategorianev and float(bizalom) >= 0.25):
+        return kategorianev
+    if kategorianev == "Furgon" and osztaly in (2, 7):
+        return "Személyautó"
+    return JARMU_OSZTALYOK.get(osztaly, "Személyautó")
 
 
-def _rendszam_formatum(nyers):
-    szoveg = re.sub(r"[^A-Z0-9]", "", nyers.upper())
-    lehetosegek = [(szoveg, 0)]
-    if szoveg.startswith("H"):
-        lehetosegek.append((szoveg[1:], 1))
-
-    talalatok = []
-    for jelolt, levagas in lehetosegek:
-        for betuk, szamok in ((4, 3), (3, 3), (4, 2)):
-            if len(jelolt) != betuk + szamok:
-                continue
-            elso = jelolt[:betuk].translate(BETU_CSERE)
-            utolso = jelolt[betuk:].translate(SZAM_CSERE)
-            if elso.isalpha() and utolso.isdigit():
-                javitasok = sum(a != b for a, b in zip(jelolt, elso + utolso))
-                tagok = (elso[:2], elso[2:], utolso) if (betuk, szamok) == (4, 3) else (elso, utolso)
-                talalatok.append((5 - javitasok - levagas, "-".join(tagok)))
-
-    return max(talalatok, default=(0, ""))
-
-
-def _ocr_sorok(eredmenyek):
-    elemek = []
-    for pontok, szoveg, bizalom in eredmenyek:
-        x_min, y_min = np.floor(np.min(pontok, axis=0)).astype(int)
-        x_max, y_max = np.ceil(np.max(pontok, axis=0)).astype(int)
-        elemek.append((x_min, y_min, x_max, y_max, szoveg, bizalom))
-
-    elemek.sort()
-    for i, (x1, y1, x2, y2, szoveg, bizalom) in enumerate(elemek):
-        yield (x1, y1, x2, y2), szoveg, bizalom
-        jobb = x2
-        for bal, fent, jobb_kov, lent, darab, darab_bizalom in elemek[i + 1:]:
-            magassag = max(y2 - y1, lent - fent)
-            res = bal - jobb
-            if res > magassag * 1.3:
-                break
-            if res < -magassag * 0.3 or abs((y1 + y2) - (fent + lent)) > magassag:
-                continue
-            jobb = jobb_kov
-            szoveg += darab
-            bizalom = min(bizalom, darab_bizalom)
-            yield (x1, min(y1, fent), jobb, max(y2, lent)), szoveg, bizalom
+def _rendszam_formatum(szoveg):
+    tiszta = re.sub(r"[^A-Z0-9]", "", szoveg.upper())
+    if len(tiszta) == 7 and tiszta.startswith("H"):
+        tiszta = tiszta[1:]
+    betuk_szama = {6: 3, 7: 4}.get(len(tiszta))
+    if not betuk_szama:
+        return 0, ""
+    betuk = tiszta[:betuk_szama].translate(BETU_CSERE)
+    szamok = tiszta[betuk_szama:].translate(SZAM_CSERE)
+    if not (betuk.isalpha() and szamok.isdigit()):
+        return 0, ""
+    javitasok = sum(a != b for a, b in zip(tiszta, betuk + szamok))
+    rendszam = f"{betuk}-{szamok}" if betuk_szama == 3 else f"{betuk[:2]}-{betuk[2:]}-{szamok}"
+    return 5 - javitasok, rendszam
 
 
 def _zold_maszk(kep):
-    return cv2.inRange(cv2.cvtColor(kep, cv2.COLOR_RGB2HSV), ZOLD_ALSO, ZOLD_FELSO)
+    return cv2.inRange(cv2.cvtColor(kep, cv2.COLOR_BGR2HSV), ZOLD_ALSO, ZOLD_FELSO)
 
 
-def _ocr_kep(kep):
-    szurke = cv2.cvtColor(kep, cv2.COLOR_RGB2GRAY)
-    return cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(szurke)
-
-
-def _tabla_kivagas(kep, kozep, szelesseg, magassag, szog):
-    w = round(52 * szelesseg / magassag)
-    irany = np.array([np.cos(np.deg2rad(szog)), np.sin(np.deg2rad(szog))])
-    vizszintes = irany * szelesseg * 0.52
-    fuggoleges = np.array([-irany[1], irany[0]]) * magassag * 0.53
-    forras = np.float32([
-        kozep - vizszintes - fuggoleges, kozep + vizszintes - fuggoleges,
-        kozep + vizszintes + fuggoleges, kozep - vizszintes + fuggoleges,
-    ])
-    cel = np.float32([(0, 0), (w - 1, 0), (w - 1, 51), (0, 51)])
-    matrix = cv2.getPerspectiveTransform(forras, cel)
-    return cv2.warpPerspective(kep, matrix, (w, 52), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-
-
-def _tabla_jeloltek(kep):
-    hsv = cv2.cvtColor(kep, cv2.COLOR_RGB2HSV)
-    zold = _zold_maszk(kep)
-    szurke = cv2.cvtColor(kep, cv2.COLOR_RGB2GRAY)
-    kernel = np.ones((3, max(3, kep.shape[1] // 75)), np.uint8)
+def _tabla_jeloltek(maszk):
+    kernel = np.ones((3, max(3, maszk.shape[1] // 95)), np.uint8)
+    zart = cv2.morphologyEx(maszk, cv2.MORPH_CLOSE, kernel)
+    konturok, _ = cv2.findContours(zart, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     jeloltek = []
-    for maszk, is_green in (
-        (zold, True),
-        (np.uint8((szurke > 125) & (hsv[:, :, 1] < 110)) * 255, False),
-        (np.uint8((szurke > 175) & (hsv[:, :, 1] < 110)) * 255, False),
-    ):
-        zart = cv2.morphologyEx(maszk, cv2.MORPH_CLOSE, kernel)
-        konturok, _ = cv2.findContours(zart, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-        for kontur in konturok:
-            kozep, (w, h), szog = cv2.minAreaRect(kontur)
-            if h > w:
-                w, h, szog = h, w, szog + 90
-            szog = (szog + 90) % 180 - 90
-            if h < 6 or not 2.4 <= w / h <= 6.8 or abs(szog) > 35:
-                continue
-            terulet = w * h
-            kitoltes = cv2.contourArea(kontur) / terulet
-            if 0.002 <= terulet / szurke.size <= 0.10 and kitoltes >= 0.55:
-                pont = kitoltes - 0.12 * abs(w / h - 4.2)
-                jeloltek.append((pont, kozep, w, h, szog, is_green))
-
-    kivalasztott = []
-    for _, kozep, w, h, szog, is_green in sorted(jeloltek, reverse=True):
-        if any(np.linalg.norm(np.subtract(kozep, masik)) < h * 0.65 for masik in kivalasztott):
+    for kontur in konturok:
+        kozep, (w, h), szog = cv2.minAreaRect(kontur)
+        if h > w:
+            w, h, szog = h, w, szog + 90
+        szog = (szog + 90) % 180 - 90
+        if h < 5 or not 2.0 <= w / h <= 6.5 or abs(szog) > 30:
             continue
-        kivalasztott.append(kozep)
-        yield _tabla_kivagas(kep, np.array(kozep), w, h, szog), is_green, szog
-        if len(kivalasztott) == 5:
-            break
+        kitoltes = cv2.contourArea(kontur) / (w * h)
+        if 0.002 <= w * h / maszk.size <= 0.10 and kitoltes >= 0.60:
+            pont = kitoltes - 0.10 * abs(w / h - 4.0)
+            jeloltek.append((pont, cv2.boundingRect(kontur), kozep, w, h, szog))
+    return sorted(jeloltek, reverse=True)
 
 
-def _tabla_ocr(reader, kep):
-    h, w = kep.shape
-    return reader.recognize(kep, horizontal_list=[[0, w, 0, h]], free_list=[], allowlist=OCR_KARAKTEREK)
+def _zold_tabla(kep, doboz):
+    x, y, w, h = doboz
+    dx, dy = round(w * 0.20), round(h * 0.30)
+    kivagas = kep[max(0, y - dy):y + h + dy, max(0, x - dx):x + w + dx]
+    szegely = cv2.copyMakeBorder(kivagas, 25, 25, 25, 25, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+    return cv2.resize(szegely, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
 
 
-def _keret_nelkul(kep, bal_arany):
-    w = kep.shape[1]
-    belso = kep[4:-4, round(w * bal_arany):round(w * 0.94)]
-    return cv2.copyMakeBorder(belso, 8, 8, 8, 8, cv2.BORDER_CONSTANT, value=215)
+def _zold_jeloltek(kep):
+    return [
+        jelolt for jelolt in _tabla_jeloltek(_zold_maszk(kep))
+        if jelolt[0] >= 0.57 and jelolt[1][1] > 0
+    ][:2]
 
 
-def _rendszam_felismeres(kep):
-    also_y = round(kep.shape[0] * 0.4)
-    also_resz = kep[also_y:]
+def _egyenes_tabla(kep, kozep, w, h, szog):
+    szelesseg = max(1, round(52 * w / h))
+    irany = np.array([np.cos(np.deg2rad(szog)), np.sin(np.deg2rad(szog))])
+    x = irany * w * 0.52
+    y = np.array([-irany[1], irany[0]]) * h * 0.53
+    kozep = np.array(kozep)
+    forras = np.float32([kozep - x - y, kozep + x - y, kozep + x + y, kozep - x + y])
+    cel = np.float32([(0, 0), (szelesseg - 1, 0), (szelesseg - 1, 51), (0, 51)])
+    matrix = cv2.getPerspectiveTransform(forras, cel)
+    return cv2.warpPerspective(kep, matrix, (szelesseg, 52), flags=cv2.INTER_CUBIC)
 
-    nyers_szovegek = []
-    legjobb = (0, 0.0, "", False)
+
+def _doboz_zold(maszk, doboz):
+    magassag, szelesseg = maszk.shape
+    poligon = np.rint(doboz).astype(np.int32)
+    bal, fent = np.maximum(poligon.min(axis=0), 0)
+    jobb, lent = np.minimum(poligon.max(axis=0) + 1, (szelesseg, magassag))
+    if jobb <= bal or lent <= fent:
+        return False
+    terulet = np.zeros((lent - fent, jobb - bal), dtype=np.uint8)
+    cv2.fillPoly(terulet, [poligon - (bal, fent)], 1)
+    pixelek = maszk[fent:lent, bal:jobb][terulet != 0]
+    return bool(pixelek.size and np.mean(pixelek != 0) > 0.15)
+
+
+def _rendszam_felismeres(kep, eredeti):
     reader = _betolt_easyocr()
-    for tabla, szines_jelolt, szog in _tabla_jeloltek(also_resz):
-        szurke = cv2.cvtColor(tabla, cv2.COLOR_RGB2GRAY)
-        zold = bool(szines_jelolt and np.mean(_zold_maszk(tabla) > 0) > 0.30)
-        valtozatok = [
-            (reader, szurke),
-            (reader, cv2.normalize(szurke, None, 0, 255, cv2.NORM_MINMAX)),
-        ]
-        if not zold and abs(szog) > 8:
-            valtozatok.append((reader, _keret_nelkul(szurke, 0.15)))
-        if zold:
-            binaris = cv2.adaptiveThreshold(szurke, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 17, 7)
-            valtozatok.append((_betolt_latin_alap(), _keret_nelkul(binaris, 0.04)))
-        for felismero, kepvaltozat in valtozatok:
-            for _, szoveg, bizalom in _tabla_ocr(felismero, kepvaltozat):
-                nyers_szovegek.append(szoveg)
-                pont, rendszam = _rendszam_formatum(szoveg)
-                if pont >= 3 and bizalom >= 0.18 and (pont, bizalom) > legjobb[:2]:
-                    legjobb = (pont, bizalom, rendszam, zold)
-        if legjobb[0] == 5 and legjobb[1] >= 0.65:
-            return legjobb[2], legjobb[3], " ".join(dict.fromkeys(nyers_szovegek))
+    kontrasztjavito = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    also_60 = kep[int(kep.shape[0] * 0.40):]
+    also_fel = kep[kep.shape[0] // 2:]
+    also_eredeti = eredeti[int(eredeti.shape[0] * 0.40):]
+    zold_forras = also_60
+    zold_jeloltek = _zold_jeloltek(zold_forras)
+    if not zold_jeloltek and eredeti is not kep:
+        zold_forras = also_eredeti
+        zold_jeloltek = _zold_jeloltek(zold_forras)
+    nyers = []
+    legjobb = (0, 0.0, "", False)
 
-    for y, kivagas in ((also_y, also_resz), (0, kep)):
-        faktor = min(3.0, max(1.0, 1000 / kivagas.shape[1]))
-        nagyitott = cv2.resize(kivagas, None, fx=faktor, fy=faktor, interpolation=cv2.INTER_CUBIC)
-        for valtozat in (_ocr_kep(nagyitott), nagyitott):
-            eredmenyek = reader.readtext(valtozat, width_ths=1.2, allowlist=OCR_KARAKTEREK)
-            nyers_szovegek.extend(szoveg for _, szoveg, _ in eredmenyek)
-            for (x1, y1, x2, y2), szoveg, bizalom in _ocr_sorok(eredmenyek):
-                pont, rendszam = _rendszam_formatum(szoveg)
-                if pont < 3 or (pont, bizalom) <= legjobb[:2]:
-                    continue
-                bal = max(0, round(x1 / faktor))
-                fent = max(0, y + round(y1 / faktor))
-                jobb = round(x2 / faktor)
-                lent = y + round(y2 / faktor)
-                tabla = kep[fent:lent, bal:jobb]
-                zold = bool(tabla.size and np.mean(_zold_maszk(tabla) > 0) > 0.30)
-                legjobb = (pont, bizalom, rendszam, zold)
-            if legjobb[0] == 5 and legjobb[1] >= 0.65:
-                return legjobb[2], legjobb[3], " ".join(dict.fromkeys(nyers_szovegek))
+    def ocr(eredmenyek, maszk, zold=False, bonusz=0.0, keretes=False):
+        nonlocal legjobb
+        for doboz, szoveg, bizalom in eredmenyek:
+            nyers.append(szoveg)
+            szin = zold or (maszk is not None and _doboz_zold(maszk, doboz))
+            tomor = re.sub(r"[^A-Z0-9]", "", szoveg.upper())
+            if keretes:
+                if re.fullmatch(r"[A-Z]{3}[0-9]{3}[1I]", tomor):
+                    szoveg = tomor[:-1]
+            if szin and re.fullmatch(r"I[A-Z]{3}[0-9]{3}", tomor):
+                szoveg = tomor[1:]
+            pont, rendszam = _rendszam_formatum(szoveg)
+            if pont >= 3 and bizalom >= 0.10:
+                jelolt = (pont, float(bizalom) + bonusz, rendszam, szin)
+                if jelolt[:2] > legjobb[:2]:
+                    legjobb = jelolt
 
-    return legjobb[2] or None, legjobb[3], " ".join(dict.fromkeys(nyers_szovegek))
+    for _, doboz, *_ in zold_jeloltek:
+        tabla = _zold_tabla(zold_forras, doboz)
+        ocr(reader.readtext(tabla, width_ths=1.2, allowlist=OCR_KARAKTEREK), _zold_maszk(tabla), True, 0.05)
+
+    maszk = _zold_maszk(also_fel)
+    ocr(reader.readtext(also_fel, width_ths=1.2, allowlist=OCR_KARAKTEREK), maszk)
+    if legjobb[0] < 5 or legjobb[1] < 0.65:
+        kontraszt = kontrasztjavito.apply(cv2.cvtColor(also_fel, cv2.COLOR_BGR2GRAY))
+        ocr(reader.readtext(kontraszt, width_ths=1.2, allowlist=OCR_KARAKTEREK), maszk)
+    if legjobb[0] < 5 or legjobb[1] < 0.80:
+        reszlet = cv2.resize(eredeti, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
+        reszlet = reszlet[int(reszlet.shape[0] * 0.40):]
+        kontraszt = kontrasztjavito.apply(cv2.cvtColor(reszlet, cv2.COLOR_BGR2GRAY))
+        ocr(reader.readtext(kontraszt, width_ths=1.2, allowlist=OCR_KARAKTEREK), _zold_maszk(reszlet))
+
+    if legjobb[0] < 5 or legjobb[1] < 0.65:
+        szurke = cv2.cvtColor(also_eredeti, cv2.COLOR_BGR2GRAY)
+        telitett = cv2.cvtColor(also_eredeti, cv2.COLOR_BGR2HSV)[:, :, 1]
+        vilagos = np.uint8((szurke > 125) & (telitett < 110)) * 255
+        szines = [(jelolt, True) for jelolt in _zold_jeloltek(also_eredeti)]
+        feher = [(jelolt, False) for jelolt in _tabla_jeloltek(vilagos)[:3]]
+        for (_, _, kozep, w, h, szog), zold in (*szines, *feher):
+            tabla = _egyenes_tabla(szurke, kozep, w, h, szog)
+            if zold:
+                tabla = cv2.adaptiveThreshold(tabla, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 17, 7)
+            ferde = abs(szog) > 8
+            if ferde:
+                tabla = kontrasztjavito.apply(tabla)
+            bal = round(tabla.shape[1] * (0.15 if ferde else 0.04))
+            jobb = round(tabla.shape[1] * (0.98 if ferde else 0.94))
+            belso = tabla[4:-4, bal:jobb]
+            keretes = cv2.copyMakeBorder(belso, 8, 8, 8, 8, cv2.BORDER_CONSTANT, value=215)
+            ocr(reader.recognize(keretes, allowlist=OCR_KARAKTEREK), None, zold, 0.05, keretes=True)
+
+    if not legjobb[2] and eredeti is not kep:
+        szurke = cv2.cvtColor(also_60, cv2.COLOR_BGR2GRAY)
+        telitett = cv2.cvtColor(also_60, cv2.COLOR_BGR2HSV)[:, :, 1]
+        vilagos = np.uint8((szurke > 125) & (telitett < 110)) * 255
+        for _, _, kozep, w, h, szog in _tabla_jeloltek(vilagos)[:3]:
+            tabla = _egyenes_tabla(szurke, kozep, w, h, szog)
+            szelesseg = tabla.shape[1]
+            belso = tabla[4:-4, round(szelesseg * 0.12):round(szelesseg * 0.94)]
+            keretes = cv2.copyMakeBorder(belso, 8, 8, 8, 8, cv2.BORDER_CONSTANT, value=215)
+            ocr(reader.recognize(keretes, allowlist=OCR_KARAKTEREK), None, bonusz=0.05)
+
+    rendszam = legjobb[2] or "Nem olvasható"
+    zold = bool(legjobb[3])
+    if not legjobb[2]:
+        zold = bool(zold_jeloltek)
+    return rendszam, zold, " ".join(dict.fromkeys(nyers))
 
 
-def analyze_vehicle_image(image_bytes):
-    with Image.open(io.BytesIO(image_bytes)) as source:
-        kep = ImageOps.exif_transpose(source).convert("RGB")
-
+def analyze_vehicle_image(image_source):
+    kep = _dekodol(image_source)
     with _AI_ZAR:
-        jarmu, osztaly = _jarmu_kivagasa(kep)
-        rendszam, zold, nyers = _rendszam_felismeres(np.asarray(jarmu if jarmu is not None else kep))
-        if jarmu is None and rendszam:
-            jarmu = kep
-        tipus = _jarmu_tipus(jarmu, osztaly) if jarmu is not None else None
-
+        eredeti, osztaly = _jarmu_kivagasa(kep)
+        jarmu = eredeti
+        if jarmu.shape[1] < 800:
+            jarmu = cv2.resize(jarmu, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        rgb = cv2.cvtColor(jarmu, cv2.COLOR_BGR2RGB)
+        tipus = _jarmu_tipus(cv2.cvtColor(eredeti, cv2.COLOR_BGR2RGB), osztaly)
+        rendszam, zold, nyers = _rendszam_felismeres(jarmu, eredeti)
     return {
-        "car_crop": jarmu,
-        "vehicle_type": tipus,
-        "plate": rendszam,
-        "is_green": zold,
-        "raw_ocr": nyers,
+        "car_crop": rgb, "vehicle_type": tipus, "plate_clean": rendszam,
+        "is_green_detected": zold, "raw_ocr": nyers,
     }

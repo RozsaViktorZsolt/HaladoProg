@@ -10,7 +10,6 @@ import streamlit as st
 
 import database
 from ai_pipeline import analyze_vehicle_image
-from database import TERKEP_KOZEPPONT, ZONA_SUGARAK
 from robot_logic import ParkingRobot, ZONE_RULES, ticket_price
 
 
@@ -474,12 +473,13 @@ def terkep_ful(jegyek, robot):
             '<span style="--jel-szin:#b91c1c">Hiányzó jegy</span>'
             '<span style="--jel-szin:#64748b">Kézi ellenőrzés</span></div>'
         )
-        terkep = folium.Map(location=TERKEP_KOZEPPONT, zoom_start=14, tiles="OpenStreetMap")
+        kozeppont = database.TERKEP_KOZEPPONT
+        terkep = folium.Map(location=kozeppont, zoom_start=14, tiles="OpenStreetMap")
         for zona, szin in (("B", "royalblue"), ("A", "crimson")):
             adat = ZONE_RULES[zona]
             folium.Circle(
-                location=TERKEP_KOZEPPONT,
-                radius=ZONA_SUGARAK[zona],
+                location=kozeppont,
+                radius=database.ZONA_SUGARAK[zona],
                 color=szin,
                 fill=True,
                 fill_opacity=0.08,

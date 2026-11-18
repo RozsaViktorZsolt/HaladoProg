@@ -13,8 +13,8 @@ PARKOLO_JEGYEK_FAJL = "parkolo_jegyek.csv"
 LOG_FAJL = "robot_jarorat_log.csv"
 KEPEK_MAPPA = "kepek"
 KEP_KITERJESZTESEK = {".jpg", ".jpeg", ".png", ".webp"}
-TERKEP_KOZEPPONT = (46.9073, 19.6917)
-ZONA_SUGARAK = {"A": 550, "B": 1600}
+TERKEP_KOZEPPONT = [46.9073, 19.6917]
+ZONA_SUGARAK = {"A": 450, "B": 1100}
 FIX_HELYEK = {
     "A": ((46.9073, 19.6917), (46.9068, 19.6925), (46.9078, 19.6908), (46.9062, 19.6912), (46.9081, 19.6921)),
     "B": ((46.9125, 19.6980), (46.9020, 19.6850), (46.9110, 19.6865), (46.9035, 19.6970), (46.9132, 19.6920)),

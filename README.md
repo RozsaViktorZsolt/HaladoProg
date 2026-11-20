@@ -1,7 +1,7 @@
 
 # Kecskeméti autonóm parkolóellenőrzés
 
-Haladó Programozás beadandó, 5. félév. Készítette Rózsa Viktor Zsolt.
+Haladó Programozás beadandó, Rózsa Viktor Zsolt (BKN5NQ), Jónás Péter (UL3T7C)
 
 A Streamlit alkalmazás feltöltött járműfotókat ellenőriz, parkolójegyeket kezel, és térképen jeleníti meg a járművek helyét. A díjak és bírságok a beadandó szimulációs szabályai.
 

@@ -2,6 +2,7 @@
 import csv
 import random
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from itertools import product
 from pathlib import Path
@@ -170,6 +171,8 @@ def _randomizalt_jegyek(kepek, analyze_func):
     normal_db = sum(not jarmu["is_green_detected"] for jarmu in jarmuvek)
     if normal_db < 3:
         raise ValueError("A három jegyállapot kiosztásához legalább három nem zöld rendszámos jármű kell.")
+    if normal_db == len(jarmuvek):
+        raise ValueError("A díjmentes esethez legalább egy felismert zöld rendszámos jármű kell.")
 
     allapotok = (("Érvényes jegy", (2, 3)), ("Lejárt jegy", (-1, -2)), ("Nincs jegy", (0,)))
     normal_allapotok = [*allapotok, *random.choices(allapotok, k=normal_db - len(allapotok))]
@@ -202,7 +205,7 @@ def ensure_database_initialized(analyze_func):
             _ir_csv(fajl, JEGY_FEJLEC, _randomizalt_jegyek(kepek, analyze_func))
 
 
-def reset_and_randomize_database(analyze_func):
+def reset_and_randomize_database(analyze_func: Callable[[str], dict[str, str | bool]]) -> None:
     with _ZAR:
         sorok = _randomizalt_jegyek(_rendez_kepeket(), analyze_func)
         _ir_csv(PROJEKT_MAPPA / PARKOLO_JEGYEK_FAJL, JEGY_FEJLEC, sorok)

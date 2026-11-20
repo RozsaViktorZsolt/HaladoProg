@@ -373,7 +373,7 @@ def kep_metaadatok(kep):
     return {mezo: eredmeny[mezo] for mezo in ("plate_clean", "vehicle_type", "is_green_detected")}
 
 
-def fajl_metaadatok(kep_ut):
+def fajl_metaadatok(kep_ut: str) -> dict[str, str | bool]:
     return kep_metaadatok(Path(kep_ut).read_bytes())
 
 
@@ -549,8 +549,15 @@ def jegy_ful(jegyek):
             ujrakeverve = False
             if st.button("Alap adatbazis ujrakeverese"):
                 try:
+                    reset = getattr(database, "reset_and_randomize_database", None)
+                    if not callable(reset):
+                        fajl = getattr(database, "__file__", "ismeretlen hely")
+                        raise RuntimeError(
+                            f"A betöltött adatbázismodulban nincs újrakeverés ({fajl}). "
+                            "Indítsd újra az alkalmazást a frissített projektből."
+                        )
                     with st.spinner("A járművek újrakeverése folyamatban"):
-                        database.reset_and_randomize_database(fajl_metaadatok)
+                        reset(fajl_metaadatok)
                 except (OSError, RuntimeError, ValueError) as hiba:
                     st.error(f"Az újrakeverés sikertelen. {hiba}")
                 else:

@@ -544,8 +544,22 @@ def jegy_ful(jegyek):
         with st.container(key="panel_import"):
             st.subheader("Új képek beolvasása")
             importalva = uj_kepek_beolvasasa()
+        with st.container(key="panel_ujrakeveres"):
+            st.caption("Az újrakeverés lecseréli a jelenlegi jegynyilvántartást a képmappa alapján.")
+            ujrakeverve = False
+            if st.button("Alap adatbazis ujrakeverese"):
+                try:
+                    with st.spinner("A járművek újrakeverése folyamatban"):
+                        database.reset_and_randomize_database(fajl_metaadatok)
+                except (OSError, RuntimeError, ValueError) as hiba:
+                    st.error(f"Az újrakeverés sikertelen. {hiba}")
+                else:
+                    st.session_state.pop("flotta_eredmeny", None)
+                    feltoltott_kep_eltavolitasa()
+                    ujrakeverve = True
+                    st.success("Az induló járművek újrakeverése kész.")
 
-    if mentve or importalva:
+    if mentve or importalva or ujrakeverve:
         jegyek = database.get_all_tickets()
 
     with jobb, st.container(key="panel_adatbazis"):
@@ -593,7 +607,9 @@ def terkep_ful(jegyek, robot):
             folium.Marker(
                 location=(jegy["lat"], jegy["lon"]),
                 icon=folium.Icon(icon="car", prefix="fa", color=MARKER_SZINEK[dontes["status_code"]]),
-                tooltip=terkep_szoveg(jegy["hely"]),
+                tooltip=folium.Tooltip(
+                    terkep_szoveg(jegy["rendszam"]), permanent=True, direction="top", offset=(0, -32),
+                ),
                 popup=folium.Popup(tartalom, max_width=320),
             ).add_to(terkep)
         st.iframe(terkep.get_root().render(), width="stretch", height=600)

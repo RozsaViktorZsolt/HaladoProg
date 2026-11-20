@@ -1,5 +1,6 @@
 
 import csv
+import random
 import re
 from datetime import datetime, timedelta
 from itertools import product
@@ -152,30 +153,59 @@ def _rendez_kepeket():
     return celmappa
 
 
+def _randomizalt_jegyek(kepek, analyze_func):
+    from robot_logic import ticket_price
+
+    fajlok = _kepek_rendezve(kepek)
+    if len(fajlok) < 6:
+        raise ValueError("Legalább hat járműfotó kell ahhoz, hogy mindkét zónába három jármű kerüljön.")
+
+    jarmuvek = []
+    for kep in fajlok:
+        try:
+            jarmuvek.append(analyze_func(str(kep)))
+        except (OSError, RuntimeError, ValueError) as hiba:
+            raise RuntimeError(f"Az induló kép feldolgozása sikertelen ({kep.name}). {hiba}") from hiba
+
+    normal_db = sum(not jarmu["is_green_detected"] for jarmu in jarmuvek)
+    if normal_db < 3:
+        raise ValueError("A három jegyállapot kiosztásához legalább három nem zöld rendszámos jármű kell.")
+
+    allapotok = (("Érvényes jegy", (2, 3)), ("Lejárt jegy", (-1, -2)), ("Nincs jegy", (0,)))
+    normal_allapotok = [*allapotok, *random.choices(allapotok, k=normal_db - len(allapotok))]
+    random.shuffle(normal_allapotok)
+    random.shuffle(jarmuvek)
+    a_db = random.randint(3, len(jarmuvek) - 3)
+
+    most = datetime.now().replace(microsecond=0)
+    sorok = []
+    for index, jarmu in enumerate(jarmuvek):
+        zona = "A" if index < a_db else "B"
+        zold = jarmu["is_green_detected"]
+        statusz, idotartamok = ("Díjmentes", (4,)) if zold else normal_allapotok.pop()
+        orak = random.choice(idotartamok)
+        osszeg = ticket_price(zona, max(1, orak), zold) if orak else 0
+        sor = _jegy_sor(
+            _kovetkezo_hely(zona, sorok), zona, normalize_plate(jarmu["plate_clean"]),
+            jarmu["vehicle_type"], zold, orak, osszeg, most,
+        )
+        sor["jegy_statusz"] = statusz
+        sorok.append(sor)
+    return sorok
+
+
 def ensure_database_initialized(analyze_func):
     with _ZAR:
         kepek = _rendez_kepeket()
         fajl = PROJEKT_MAPPA / PARKOLO_JEGYEK_FAJL
-        if fajl.exists():
-            return
+        if not fajl.exists():
+            _ir_csv(fajl, JEGY_FEJLEC, _randomizalt_jegyek(kepek, analyze_func))
 
-        sorok = []
-        forgatokonyv = (("A", 2, 1200), ("A", 3, 1800), ("A", 0, 0), ("B", -1, 300), ("B", 2, 600))
-        most = datetime.now().replace(microsecond=0)
-        for index, kep in enumerate(_kepek_rendezve(kepek)):
-            try:
-                ai = analyze_func(str(kep))
-            except (OSError, RuntimeError, ValueError) as hiba:
-                raise RuntimeError(f"Az induló kép feldolgozása sikertelen ({kep.name}). {hiba}") from hiba
-            zold = ai["is_green_detected"]
-            zona, orak, osszeg = forgatokonyv[index] if index < len(forgatokonyv) else ("A", 0, 0)
-            if zold and (index == 1 or index >= len(forgatokonyv)):
-                orak, osszeg = 4, 0
-            sorok.append(_jegy_sor(
-                _kovetkezo_hely(zona, sorok), zona, normalize_plate(ai["plate_clean"]),
-                ai["vehicle_type"], zold, orak, osszeg, most,
-            ))
-        _ir_csv(fajl, JEGY_FEJLEC, sorok)
+
+def reset_and_randomize_database(analyze_func):
+    with _ZAR:
+        sorok = _randomizalt_jegyek(_rendez_kepeket(), analyze_func)
+        _ir_csv(PROJEKT_MAPPA / PARKOLO_JEGYEK_FAJL, JEGY_FEJLEC, sorok)
 
 
 def upsert_ticket(plate, vehicle_type, zone, duration_hours, is_green, *, paid_amount):

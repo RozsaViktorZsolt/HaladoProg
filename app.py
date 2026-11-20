@@ -14,7 +14,7 @@ from robot_logic import ParkingRobot, ZONE_RULES, ticket_price
 
 
 CIM = "Kecskemet Parkoloellenorzo Rendszer"
-FUL_CIMKEK = (
+MENUPONTOK = (
     "Kepalapu Ellenorzes",
     "Flottaellenorzes",
     "Jegyvaltas es Nyilvantartas",
@@ -64,32 +64,76 @@ STILUS = """
 :root {
     --park-hatter: #f8fafc;
     --park-feher: #ffffff;
-    --park-keret: #e2e8f0;
+    --park-keret: #cbd5e1;
     --park-sotet: #0f172a;
-    --park-masodlagos: #475569;
-    --park-kek: #1d4ed8;
+    --park-kek: #0284c7;
+    --park-kiemeles: #38bdf8;
     --park-arnyek: 0 2px 8px rgba(15, 23, 42, .045);
 }
 [data-testid="stAppViewContainer"], [data-testid="stApp"], [data-testid="stHeader"] {
     background: var(--park-hatter);
     color: var(--park-sotet);
 }
-[data-testid="stHeader"] { background: transparent; }
-[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
-[data-testid="stToolbar"], [data-testid="stDecoration"] { display: none; }
+[data-testid="stHeader"] { background: var(--park-hatter); }
+[data-testid="stHeader"] button { color: var(--park-sotet); }
+[data-testid="stDecoration"] { display: none; }
+[data-testid="stSidebar"] {
+    color-scheme: dark;
+    background: var(--park-sotet);
+    color: var(--park-hatter);
+}
+[data-testid="stSidebar"] :is(h1, h2, h3, p, span, label, button) {
+    color: var(--park-hatter);
+}
+[data-testid="stSidebar"] button[aria-controls="stSidebar"] {
+    visibility: visible;
+    opacity: 1;
+}
+.st-key-oldalsav_menu [role="radiogroup"] { gap: .3rem; }
+.st-key-oldalsav_menu label:has(input[type="radio"]) {
+    width: 100%;
+    min-height: 2.8rem;
+    margin: 0;
+    padding: .55rem .7rem;
+    border-left: 3px solid transparent;
+    border-radius: 0 6px 6px 0;
+}
+.st-key-oldalsav_menu label:has(input[type="radio"]):hover { background: #1e293b; }
+.st-key-oldalsav_menu label:has(input[type="radio"]:checked) {
+    background: #1e293b;
+    border-left-color: var(--park-kiemeles);
+    font-weight: 700;
+}
+.st-key-oldalsav_menu label:has(input:focus-visible) {
+    outline: 2px solid var(--park-kiemeles);
+    outline-offset: -2px;
+}
 [data-testid="stMainBlockContainer"] {
+    color-scheme: light;
     max-width: none;
     padding: 2.75rem clamp(1rem, 3.2vw, 3.5rem) 3rem;
 }
+[data-testid="stMainBlockContainer"] :is(h1, h2, h3, h4, h5, h6, p, label, legend, summary, pre, code, a),
+[data-testid="stMainBlockContainer"] [data-testid="stWidgetLabel"] *,
+[data-testid="stMainBlockContainer"] [data-testid="stExpander"] summary *,
+[data-testid="stMainBlockContainer"] [data-testid="stCaptionContainer"],
+[data-testid="stMainBlockContainer"] [data-testid="stCaptionContainer"] * {
+    color: var(--park-sotet);
+}
+[data-testid="stMainBlockContainer"] [data-testid="stCaptionContainer"],
+[data-testid="stMainBlockContainer"] [data-testid="stFileUploader"] small { opacity: 1; }
+[data-testid="stMainBlockContainer"] [data-testid="stMarkdownContainer"] a {
+    text-decoration: underline;
+}
 .park-fejlec {
-    background: linear-gradient(112deg, #0f172a 56%, #16274a);
+    background: var(--park-sotet);
     color: #ffffff;
     border-radius: 10px;
     padding: 1.45rem clamp(1.1rem, 3.2vw, 2.2rem);
     border: 1px solid #1e293b;
 }
-.park-fejlec h1 {
-    color: inherit;
+[data-testid="stMainBlockContainer"] .park-fejlec h1 {
+    color: #ffffff;
     font-size: clamp(1.28rem, 2.7vw, 2rem);
     font-weight: 690;
     letter-spacing: -.035em;
@@ -97,8 +141,8 @@ STILUS = """
     margin: 0;
     padding: 0;
 }
-.park-fejlec p {
-    color: #d3e0f4;
+[data-testid="stMainBlockContainer"] .park-fejlec p {
+    color: #e2e8f0;
     margin: .45rem 0 0;
     font-size: .92rem;
 }
@@ -116,9 +160,17 @@ STILUS = """
     min-height: 4.7rem;
 }
 [data-testid="stMetricLabel"] p {
-    color: var(--park-masodlagos);
-    font-size: .79rem;
+    color: var(--park-sotet);
+    font-size: .875rem;
     white-space: normal;
+}
+[data-testid="stMainBlockContainer"] [data-testid="stMetricDelta"] {
+    background-color: #e2e8f0;
+    color: var(--park-sotet);
+}
+[data-testid="stMetricDelta"] :is(div, p, span) {
+    color: var(--park-sotet);
+    background-color: transparent;
 }
 [data-testid="stMetricDelta"] svg { display: none; }
 [data-testid="stMetricValue"] {
@@ -128,33 +180,7 @@ STILUS = """
     letter-spacing: -.035em;
     font-variant-numeric: tabular-nums;
 }
-[data-testid="stTabs"] [role="tablist"] {
-    gap: .3rem;
-    background: #edf2f7;
-    border: 1px solid var(--park-keret);
-    border-radius: 10px;
-    padding: .28rem;
-}
-[data-testid="stTabs"] [role="tab"] {
-    height: auto;
-    padding: .62rem .85rem;
-    border-radius: 8px;
-    color: var(--park-masodlagos);
-}
-[data-testid="stTabs"] [role="tab"] p { font-weight: 600; font-size: .88rem; }
-[data-testid="stTabs"] [role="tab"]:hover { background: #e2e8f0; }
-[data-testid="stTabs"] [role="tab"][aria-selected="true"] {
-    color: var(--park-kek);
-    background: var(--park-feher);
-    box-shadow: var(--park-arnyek);
-}
-[data-testid="stTabs"] [data-baseweb="tab-highlight"],
-[data-testid="stTabs"] [data-baseweb="tab-border"],
-[data-testid="stTabs"] [data-testid="stTabHighlight"],
-[data-testid="stTabs"] [data-testid="stTabBorder"] { display: none; }
-[data-testid="stTabs"] [role="tabpanel"] { padding-top: .75rem; }
-[data-testid="stApp"] h2, [data-testid="stApp"] h3 { color: var(--park-sotet); }
-[data-testid="stApp"] h3 {
+[data-testid="stMainBlockContainer"] h3 {
     font-size: 1.08rem;
     font-weight: 670;
     letter-spacing: -.018em;
@@ -167,12 +193,62 @@ STILUS = """
     border-radius: 10px;
     min-height: 6rem;
 }
-[data-testid="stBaseButton-primary"] {
+[data-testid="stMainBlockContainer"] :is([data-baseweb="input"], [data-baseweb="base-input"], [data-baseweb="select"] > div, details),
+[role="listbox"], [role="listbox"] [role="option"] {
+    color: var(--park-sotet);
+    background: var(--park-feher);
+    border-color: var(--park-keret);
+}
+[data-testid="stMainBlockContainer"] :is([data-baseweb="input"], [data-baseweb="base-input"], [data-baseweb="select"], [data-baseweb="select"] > div),
+[data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div:has(> [role="combobox"]) {
+    background-color: var(--park-feher) !important;
+}
+[data-testid="stMainBlockContainer"] :is(input:not([type="checkbox"]):not([type="radio"]), [data-baseweb="select"] span, [data-baseweb="select"] svg, [data-testid="stFileUploader"] small, [data-testid="stFileUploader"] [data-testid="stMarkdownContainer"]) {
+    color: var(--park-sotet);
+}
+[data-testid="stMainBlockContainer"] input::placeholder { color: #475569; }
+[role="listbox"] [role="option"]:is(:hover, [aria-selected="true"]) { background: #e2e8f0; }
+[role="listbox"] [role="option"] * { color: inherit; }
+[data-testid="stMainBlockContainer"] [data-baseweb="checkbox"] input:not(:checked) ~ div { border-color: #64748b; }
+[data-testid="stMainBlockContainer"] [data-testid="stAlert"] [data-baseweb="notification"] {
+    background: #eff6ff;
+    color: var(--park-sotet);
+    border: 1px solid var(--park-keret);
+}
+[data-testid="stMainBlockContainer"] :is([data-testid^="stBaseButton-secondary"], [data-testid="stFileUploaderDropzone"] button) {
+    background: var(--park-feher);
+    color: var(--park-sotet);
+    border: 1px solid #94a3b8;
+}
+[data-testid="stMainBlockContainer"] :is([data-testid^="stBaseButton-secondary"], [data-testid="stFileUploaderDropzone"] button):hover {
+    background: #e2e8f0;
+    border-color: #64748b;
+}
+[data-testid="stMainBlockContainer"] [data-testid^="stBaseButton-primary"] {
     background: var(--park-kek);
     border-color: var(--park-kek);
     color: #ffffff;
+    font-size: 1.1875rem;
+    font-weight: 700;
 }
-[data-testid="stBaseButton-primary"]:hover { background: #1e40af; border-color: #1e40af; }
+[data-testid="stMainBlockContainer"] [data-testid^="stBaseButton-primary"]:hover {
+    background: #0369a1;
+    border-color: #0369a1;
+}
+[data-testid="stMainBlockContainer"] button[data-testid^="stBaseButton"] p {
+    color: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+}
+[data-testid="stMainBlockContainer"] button[data-testid^="stBaseButton"]:disabled {
+    background: #e2e8f0;
+    color: #334155;
+    border-color: #94a3b8;
+}
+[data-testid="stMainBlockContainer"] button:focus-visible {
+    outline: 2px solid #0369a1;
+    outline-offset: 2px;
+}
 .park-helyorzo {
     min-height: 12rem;
     display: grid;
@@ -182,7 +258,7 @@ STILUS = """
     background: var(--park-hatter);
     border: 1px dashed var(--park-keret);
     border-radius: 10px;
-    color: var(--park-masodlagos);
+    color: var(--park-sotet);
 }
 .park-helyorzo strong { color: var(--park-sotet); }
 .st-key-panel_eredmeny [data-testid="stImage"] img {
@@ -245,7 +321,7 @@ STILUS = """
     display: flex;
     flex-wrap: wrap;
     gap: .45rem 1.25rem;
-    color: var(--park-masodlagos);
+    color: var(--park-sotet);
     font-size: .84rem;
 }
 .park-jelmagyarazat span::before {
@@ -259,7 +335,6 @@ STILUS = """
 }
 @media (max-width: 720px) {
     [data-testid="stMainBlockContainer"] { padding-top: 2.1rem; }
-    [data-testid="stTabs"] [role="tab"] { padding: .45rem .6rem; }
     [class*="st-key-mutatok_"] [data-testid="stHorizontalBlock"] {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -352,23 +427,41 @@ def kep_eredmenye(eredmeny):
         st.text(ai["raw_ocr"] or "Az OCR nem adott vissza szöveget.")
 
 
+def feltoltott_kep_eltavolitasa():
+    st.session_state.pop("feltoltott_kep", None)
+    st.session_state.pop("kepvizsgalat", None)
+
+
+def kepfeltoltes_valtozott():
+    kep = st.session_state.jarmufoto
+    if kep is None:
+        feltoltott_kep_eltavolitasa()
+    else:
+        st.session_state.feltoltott_kep = kep.getvalue()
+
+
 def kep_ful(robot):
     bemenet, kimenet = st.columns([1, 1.35], gap="medium")
     with bemenet, st.container(key="panel_bemenet"):
         st.subheader("Bemenet")
         zona = zona_valaszto("Ellenőrzési zóna", "kep_zona")
-        kep = st.file_uploader("Járműfotó feltöltése", type=["jpg", "jpeg", "png", "webp"], key="jarmufoto")
+        kep = st.file_uploader(
+            "Járműfotó feltöltése", type=["jpg", "jpeg", "png", "webp"],
+            key="jarmufoto", on_change=kepfeltoltes_valtozott,
+        )
+        kep_adat = st.session_state.get("feltoltott_kep")
+        if kep is None and kep_adat is not None:
+            st.button("Feltöltött kép eltávolítása", on_click=feltoltott_kep_eltavolitasa)
 
     with kimenet, st.container(key="panel_eredmeny"):
         st.subheader("Eredmény")
-        if kep is None:
-            st.session_state.pop("kepvizsgalat", None)
+        if kep_adat is None:
             st.html(
                 '<div class="park-helyorzo"><strong>Nincs feltöltött kép</strong>'
                 '<span>Az ellenőrzés a feltöltés után indul.</span></div>'
             )
             return
-        kep_eredmenye(kep_kiertekelese(kep.getvalue(), zona, robot))
+        kep_eredmenye(kep_kiertekelese(kep_adat, zona, robot))
 
 
 def flotta_ful(robot):
@@ -510,7 +603,7 @@ def naplo_ful(naplo):
     tabla = pd.DataFrame(naplo, columns=database.LOG_FEJLEC)
     with st.container(key="panel_naplo"):
         szuro, letoltes, torles = st.columns([2, 1, 1], vertical_alignment="bottom")
-        zona = szuro.selectbox("Zóna szűrése", ("Összes", *ZONE_RULES))
+        zona = szuro.selectbox("Zóna szűrése", ("Összes", *ZONE_RULES), key="naplo_zona")
         letoltes.download_button(
             "Naplo letoltese (CSV)",
             data=tabla.to_csv(index=False).encode("utf-8-sig"),
@@ -550,8 +643,9 @@ def naplo_ful(naplo):
 
 
 def main():
-    st.set_page_config(page_title=CIM, layout="wide", initial_sidebar_state="collapsed")
+    st.set_page_config(page_title=CIM, layout="wide", initial_sidebar_state="expanded")
     st.html(STILUS)
+    menupont = st.sidebar.radio("Navigáció", MENUPONTOK, key="oldalsav_menu", width="stretch")
     st.html(
         f'<header class="park-fejlec"><h1>{CIM}</h1>'
         '<p>Járműellenőrzés, parkolójegyek és zónafelügyelet.</p></header>'
@@ -569,21 +663,31 @@ def main():
         st.session_state.robot = ParkingRobot()
 
     robot = st.session_state.robot
-    kep, flotta, jegy, terkep, naplo_tab = st.tabs(FUL_CIMKEK)
-    with kep:
+    for oldalszam, kulcsok in (
+        (0, ("kep_zona",)),
+        (2, ("jegy_zona", "import_zona")),
+        (4, ("naplo_zona",)),
+    ):
+        if menupont != MENUPONTOK[oldalszam]:
+            for kulcs in kulcsok:
+                if kulcs in st.session_state:
+                    st.session_state[kulcs] = st.session_state[kulcs]
+
+    if menupont == MENUPONTOK[0]:
         kep_ful(robot)
-    with flotta:
+    elif menupont == MENUPONTOK[1]:
         flotta_ful(robot)
-    with jegy:
+    elif menupont == MENUPONTOK[2]:
         jegyek = jegy_ful(jegyek)
-    with terkep:
+    elif menupont == MENUPONTOK[3]:
         terkep_ful(jegyek, robot)
-    with naplo_tab:
-        try:
-            naplo = database.get_logs()
+    try:
+        naplo = database.get_logs()
+        if menupont == MENUPONTOK[4]:
             naplo_ful(naplo)
-        except (OSError, ValueError) as hiba:
-            naplo = None
+    except (OSError, ValueError) as hiba:
+        naplo = None
+        if menupont == MENUPONTOK[4]:
             st.error(f"A napló betöltése sikertelen. {hiba}")
 
     tarifak = [

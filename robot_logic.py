@@ -28,15 +28,15 @@ def _jegy_dontes(jegy, rendszam, zold, zona, most):
     except ValueError:
         return "MISSING", "Hiányzó jegy", "A jegy lejárati adata érvénytelen.", tarifak["birsag_hianyzo"]
     ellenorzes = most.astimezone(lejarat.tzinfo) if lejarat.tzinfo else most
-    if jegy["zona"] != zona:
-        return "EXPIRED", "Másik zónára váltott jegy", "A jegy csak a vásárlás zónájában használható.", tarifak["birsag_lejart"]
     if lejarat <= ellenorzes:
         return "EXPIRED", "Lejárt jegy", "A jegy érvényességi ideje lejárt.", tarifak["birsag_lejart"]
+    if jegy["zona"] != zona:
+        return "WRONG_ZONE", "Másik zónára váltott jegy", "A jegy csak a vásárlás zónájában használható.", tarifak["birsag_lejart"]
     return "OK", "Érvényes jegy", "A parkolójegy érvényes.", 0
 
 
 def _dontes(jegy, plate, vehicle_type, is_green, zone, spot, most):
-    zold = bool(is_green or (jegy and jegy["is_green"]))
+    zold = bool(jegy["is_green"]) if jegy is not None else bool(is_green)
     kod, cimke, indok, birsag = _jegy_dontes(jegy, plate, zold, zone, most)
     hely = jegy["hely"] if (not spot or spot == "-") and jegy and jegy["zona"] == zone else spot or "-"
     return {

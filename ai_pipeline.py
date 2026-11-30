@@ -26,10 +26,10 @@ IMAGENET_KATEGORIAK = {
     "moped": "Motorkerékpár", "motor scooter": "Motorkerékpár",
 }
 OCR_KARAKTEREK = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
-BETU_CSERE = str.maketrans("0185", "OIBS")
-SZAM_CSERE = str.maketrans("OIZSB", "01258")
-ZOLD_ALSO = (25, 30, 40)
-ZOLD_FELSO = (95, 255, 255)
+BETU_CSERE = str.maketrans("0124568", "OIZASGB")
+SZAM_CSERE = str.maketrans("ODQILZASGB", "0001124568")
+ZOLD_ALSO = (35, 45, 40)
+ZOLD_FELSO = (85, 255, 255)
 _AI_ZAR = Lock()
 
 
@@ -46,7 +46,7 @@ def _betolt_mobilenet():
 
 @st.cache_resource(show_spinner=False)
 def _betolt_easyocr():
-    return easyocr.Reader(["en"], gpu=False, verbose=False)
+    return easyocr.Reader(["en"], gpu=torch.cuda.is_available(), verbose=False)
 
 
 def _dekodol(image_source):
@@ -92,9 +92,17 @@ def _jarmu_tipus(rgb, osztaly):
 
 
 def _rendszam_formatum(szoveg):
-    tiszta = re.sub(r"[^A-Z0-9]", "", szoveg.upper())
-    if len(tiszta) == 7 and tiszta.startswith("H"):
-        tiszta = tiszta[1:]
+    nagybetus = szoveg.upper()
+    tiszta = re.sub(r"[^A-Z0-9]", "", nagybetus)
+    if tiszta.startswith("H"):
+        if len(tiszta) == 8:
+            tiszta = tiszta[1:]
+        elif len(tiszta) == 7:
+            regi_betuk = tiszta[1:4].translate(BETU_CSERE)
+            regi_szamok = tiszta[4:].translate(SZAM_CSERE)
+            uj_tagolas = re.fullmatch(r"\s*[A-Z0-9]{2}-[A-Z0-9]{2}-[A-Z0-9]{3}\s*", nagybetus)
+            if regi_betuk.isalpha() and regi_szamok.isdigit() and not uj_tagolas:
+                tiszta = tiszta[1:]
     betuk_szama = {6: 3, 7: 4}.get(len(tiszta))
     if not betuk_szama:
         return 0, ""

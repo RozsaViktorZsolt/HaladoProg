@@ -13,19 +13,19 @@ from ai_pipeline import analyze_vehicle_image
 from robot_logic import ParkingRobot, ZONE_RULES, ticket_price
 
 
-CIM = "Kecskemet Parkoloellenorzo Rendszer"
+CIM = "Kecskemét Parkolóellenőrző Rendszer"
 MENUPONTOK = (
-    "Kepalapu Ellenorzes",
-    "Flottaellenorzes",
-    "Jegyvaltas es Nyilvantartas",
-    "Zonaterkep (Kecskemet)",
-    "Jarorozesi Naplo",
+    "Képalapú ellenőrzés",
+    "Flottaellenőrzés",
+    "Jegyváltás és nyilvántartás",
+    "Zónatérkép (Kecskemét)",
+    "Járőrözési napló",
 )
-ZONA_CIMKEK = {"A": "A Zona - Belvaros", "B": "B Zona - Kulvaros"}
-MARKER_SZINEK = {"OK": "green", "EXPIRED": "orange", "MISSING": "red", "UNREADABLE": "gray"}
-DONTES_SZINEK = {"OK": "rendben", "EXPIRED": "lejart", "MISSING": "hianyzo", "UNREADABLE": "kezi"}
+ZONA_CIMKEK = {"A": "A Zóna – Belváros", "B": "B Zóna – Külváros"}
+MARKER_SZINEK = {"OK": "green", "EXPIRED": "orange", "WRONG_ZONE": "purple", "MISSING": "red", "UNREADABLE": "gray"}
+DONTES_SZINEK = {"OK": "rendben", "EXPIRED": "lejart", "WRONG_ZONE": "lejart", "MISSING": "hianyzo", "UNREADABLE": "kezi"}
 JARMUTIPUSOK = ("Személyautó", "Furgon", "Teherautó", "Autóbusz", "Motorkerékpár")
-JEGY_IDOTARTAMOK = {1: "+1 ora", 2: "+2 ora", 3: "+3 ora", -1: "Lejart jegy (-1 ora)"}
+JEGY_IDOTARTAMOK = {1: "+1 óra", 2: "+2 óra", 3: "+3 óra", -1: "Lejárt jegy (-1 óra)"}
 JEGY_OSZLOPOK = {
     "hely": "Hely",
     "zona": "Zóna",
@@ -41,13 +41,13 @@ JEGY_OSZLOPOK = {
 }
 FLOTTA_OSZLOPOK = {
     "spot": "Hely",
-    "zone": "Zona",
-    "plate": "Rendszam",
-    "vehicle_type": "Jarmutipus",
-    "is_green": "Zold rendszam",
-    "expires_at": "Jegy ervenyessege",
-    "status_label": "Statusz",
-    "fine_amount": "Birsag",
+    "zone": "Zóna",
+    "plate": "Rendszám",
+    "vehicle_type": "Járműtípus",
+    "is_green": "Zöld rendszám",
+    "expires_at": "Jegy érvényessége",
+    "status_label": "Státusz",
+    "fine_amount": "Bírság",
 }
 NAPLO_OSZLOPOK = {
     "idobelyeg": "Időpont",
@@ -125,6 +125,10 @@ STILUS = """
 [data-testid="stMainBlockContainer"] [data-testid="stMarkdownContainer"] a {
     text-decoration: underline;
 }
+[data-testid="stMainBlockContainer"] :not(pre) > code {
+    background-color: #e2e8f0;
+    color: var(--park-sotet);
+}
 .park-fejlec {
     background: var(--park-sotet);
     color: #ffffff;
@@ -200,16 +204,21 @@ STILUS = """
     border-color: var(--park-keret);
 }
 [data-testid="stMainBlockContainer"] :is([data-baseweb="input"], [data-baseweb="base-input"], [data-baseweb="select"], [data-baseweb="select"] > div),
+[data-testid="stMainBlockContainer"] [data-testid="stTextInput"] input,
 [data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] div:has(> [role="combobox"]) {
     background-color: var(--park-feher) !important;
 }
-[data-testid="stMainBlockContainer"] :is(input:not([type="checkbox"]):not([type="radio"]), [data-baseweb="select"] span, [data-baseweb="select"] svg, [data-testid="stFileUploader"] small, [data-testid="stFileUploader"] [data-testid="stMarkdownContainer"]) {
+[data-testid="stMainBlockContainer"] :is(input:not([type="checkbox"]):not([type="radio"]), [data-baseweb="select"] span, [data-testid="stFileUploader"] small, [data-testid="stFileUploader"] [data-testid="stMarkdownContainer"]) {
     color: var(--park-sotet);
 }
+[data-testid="stMainBlockContainer"] [data-testid="stSelectbox"] svg path:not([fill="none"]) { fill: #475569; }
 [data-testid="stMainBlockContainer"] input::placeholder { color: #475569; }
 [role="listbox"] [role="option"]:is(:hover, [aria-selected="true"]) { background: #e2e8f0; }
 [role="listbox"] [role="option"] * { color: inherit; }
-[data-testid="stMainBlockContainer"] [data-baseweb="checkbox"] input:not(:checked) ~ div { border-color: #64748b; }
+[data-testid="stMainBlockContainer"] [data-testid="stCheckbox"] label:has(input[type="checkbox"]:not(:checked)) > div:first-of-type {
+    background-color: var(--park-feher);
+    border-color: #64748b;
+}
 [data-testid="stMainBlockContainer"] [data-testid="stAlert"] [data-baseweb="notification"] {
     background: #eff6ff;
     color: var(--park-sotet);
@@ -379,11 +388,15 @@ def fajl_metaadatok(kep_ut: str) -> dict[str, str | bool]:
 
 def kep_kiertekelese(kep, zona, robot):
     ujjlenyomat = sha256(kep).hexdigest()
+    kulcs = ujjlenyomat, zona
     tarolt = st.session_state.get("kepvizsgalat")
-    if tarolt and tarolt["kulcs"] == (ujjlenyomat, zona):
+    if tarolt and tarolt["kulcs"] == kulcs:
         return tarolt
 
-    eredmeny = {"kulcs": (ujjlenyomat, zona)}
+    for mezo in ("kezi_rendszam", "kezi_zold"):
+        st.session_state.pop(mezo, None)
+    naplozott_kepek = st.session_state.setdefault("naplozott_kepek", set())
+    eredmeny = {"kulcs": kulcs}
     try:
         with st.spinner("A járműkép feldolgozása folyamatban"):
             ai = tarolt.get("ai") if tarolt and tarolt["kulcs"][0] == ujjlenyomat else None
@@ -392,7 +405,9 @@ def kep_kiertekelese(kep, zona, robot):
             eredmeny["ai"] = ai
             eredmeny["dontes"] = robot.evaluate_single(
                 ai["plate_clean"], ai["vehicle_type"], ai["is_green_detected"], zona,
+                write_log=kulcs not in naplozott_kepek,
             )
+            naplozott_kepek.add(kulcs)
     except (OSError, RuntimeError, ValueError) as hiba:
         eredmeny["hiba"] = f"A kép ellenőrzése sikertelen. {hiba}"
 
@@ -400,7 +415,22 @@ def kep_kiertekelese(kep, zona, robot):
     return eredmeny
 
 
-def kep_eredmenye(eredmeny):
+def kezi_ujraertekeles(robot):
+    eredmeny = st.session_state.kepvizsgalat
+    rendszam = st.session_state.kezi_rendszam.strip()
+    zold = st.session_state.kezi_zold
+    try:
+        eredmeny["dontes"] = robot.evaluate_single(
+            rendszam, eredmeny["ai"]["vehicle_type"], zold, eredmeny["kulcs"][1], write_log=True,
+        )
+    except (OSError, RuntimeError, ValueError) as hiba:
+        eredmeny["kezi_hiba"] = f"A kézi újraértékelés sikertelen. {hiba}"
+    else:
+        eredmeny["kezi_adatok"] = rendszam, zold
+        eredmeny.pop("kezi_hiba", None)
+
+
+def kep_eredmenye(eredmeny, robot):
     if "hiba" in eredmeny:
         st.error(eredmeny["hiba"])
         return
@@ -423,6 +453,16 @@ def kep_eredmenye(eredmeny):
         f'<strong>{escape(dontes["status_label"])}</strong><br>{escape(dontes["reason"])}</div>'
         f'<span>{forint(dontes["fine_amount"])}</span></div>'
     )
+    felismert = ai["plate_clean"]
+    alap_rendszam = "" if felismert == database.NEM_OLVASHATO else felismert
+    kezi_rendszam, kezi_zold = eredmeny.get("kezi_adatok", (alap_rendszam, dontes["is_green"]))
+    with st.form("kezi_felulbiralas"):
+        st.subheader("Kézi felülbírálás")
+        st.text_input("Rendszám", value=kezi_rendszam, key="kezi_rendszam")
+        st.checkbox("Zöld rendszám", value=kezi_zold, key="kezi_zold")
+        st.form_submit_button("Újraértékelés kézi adatokkal", on_click=kezi_ujraertekeles, args=(robot,))
+        if "kezi_hiba" in eredmeny:
+            st.error(eredmeny["kezi_hiba"])
     with st.expander("Nyers OCR diagnosztika", expanded=False):
         st.text(ai["raw_ocr"] or "Az OCR nem adott vissza szöveget.")
 
@@ -430,24 +470,47 @@ def kep_eredmenye(eredmeny):
 def feltoltott_kep_eltavolitasa():
     st.session_state.pop("feltoltott_kep", None)
     st.session_state.pop("kepvizsgalat", None)
+    st.session_state.feltoltes_sorszama = st.session_state.get("feltoltes_sorszama", 0) + 1
 
 
-def kepfeltoltes_valtozott():
-    kep = st.session_state.jarmufoto
+def kepfeltoltes_valtozott(kulcs):
+    kep = st.session_state[kulcs]
     if kep is None:
         feltoltott_kep_eltavolitasa()
     else:
         st.session_state.feltoltott_kep = kep.getvalue()
+        st.session_state.pop("kepvizsgalat", None)
+
+
+def mintakep_valtozott():
+    st.session_state.minta_fajl = st.session_state.minta_valaszto
+    feltoltott_kep_eltavolitasa()
 
 
 def kep_ful(robot):
+    mappa = database.PROJEKT_MAPPA / database.KEPEK_MAPPA
+    fajlnevek = sorted(
+        (fajl.name for fajl in mappa.iterdir()
+         if fajl.suffix.lower() in database.KEP_KITERJESZTESEK and fajl.is_file() and not fajl.is_symlink()),
+        key=lambda nev: (nev.casefold(), nev),
+    )
+    nincs_minta = "Nincs kiválasztva"
+    mintak = [nincs_minta, *fajlnevek]
+    minta = st.session_state.get("minta_fajl")
+    feltoltes_kulcs = f"jarmufoto_{st.session_state.get('feltoltes_sorszama', 0)}"
     bemenet, kimenet = st.columns([1, 1.35], gap="medium")
     with bemenet, st.container(key="panel_bemenet"):
         st.subheader("Bemenet")
         zona = zona_valaszto("Ellenőrzési zóna", "kep_zona")
-        kep = st.file_uploader(
-            "Járműfotó feltöltése", type=["jpg", "jpeg", "png", "webp"],
-            key="jarmufoto", on_change=kepfeltoltes_valtozott,
+        feltolto, valaszto = st.columns(2)
+        kep = feltolto.file_uploader(
+            "Járműfotó feltöltése", type=sorted(kiterjesztes[1:] for kiterjesztes in database.KEP_KITERJESZTESEK),
+            key=feltoltes_kulcs, on_change=kepfeltoltes_valtozott, args=(feltoltes_kulcs,),
+        )
+        minta = valaszto.selectbox(
+            "Mintakép kiválasztása a kepek mappából", mintak,
+            index=mintak.index(minta) if minta in mintak else 0,
+            key="minta_valaszto", on_change=mintakep_valtozott,
         )
         kep_adat = st.session_state.get("feltoltott_kep")
         if kep is None and kep_adat is not None:
@@ -455,19 +518,25 @@ def kep_ful(robot):
 
     with kimenet, st.container(key="panel_eredmeny"):
         st.subheader("Eredmény")
+        if kep_adat is None and minta != nincs_minta:
+            try:
+                kep_adat = (mappa / minta).read_bytes()
+            except OSError as hiba:
+                st.error(f"A mintakép megnyitása sikertelen. {hiba}")
+                return
         if kep_adat is None:
             st.html(
-                '<div class="park-helyorzo"><strong>Nincs feltöltött kép</strong>'
-                '<span>Az ellenőrzés a feltöltés után indul.</span></div>'
+                '<div class="park-helyorzo"><strong>Nincs kiválasztott kép</strong>'
+                '<span>Tölts fel egy járműfotót, vagy válassz mintaképet.</span></div>'
             )
             return
-        kep_eredmenye(kep_kiertekelese(kep_adat, zona, robot))
+        kep_eredmenye(kep_kiertekelese(kep_adat, zona, robot), robot)
 
 
 def flotta_ful(robot):
     with st.container(key="panel_flotta"):
         st.caption("Az adatbázis minden járművéhez kiértékeli a jegyet és rögzíti a döntést a naplóban.")
-        if st.button("Osszes rogzitett jarmu ellenorzese", type="primary"):
+        if st.button("Összes rögzített jármű ellenőrzése", type="primary"):
             try:
                 with st.spinner("A flotta ellenőrzése folyamatban"):
                     st.session_state.flotta_eredmeny = robot.audit_entire_fleet()
@@ -478,10 +547,10 @@ def flotta_ful(robot):
 
         eredmenyek, statisztika = st.session_state.flotta_eredmeny
         mutatosor("flotta", (
-            ("Ellenorzott autok", statisztika["checked"]),
-            ("Szabalyos / Zold rendszamos", statisztika["regular"]),
-            ("Megbirsagolt autok", statisztika["fined"]),
-            ("Osszes birsag", forint(statisztika["total_fines"])),
+            ("Ellenőrzött autók", statisztika["checked"]),
+            ("Szabályos / Zöld rendszámos", statisztika["regular"]),
+            ("Megbírságolt autók", statisztika["fined"]),
+            ("Összes bírság", forint(statisztika["total_fines"])),
         ))
         rendezett = sorted(eredmenyek, key=lambda sor: hely_sorrend(sor, "zone", "spot"))
         tabla = pd.DataFrame(rendezett, columns=list(FLOTTA_OSZLOPOK))
@@ -514,7 +583,7 @@ def jegy_rogzitese():
 
 
 def uj_kepek_beolvasasa():
-    st.caption("Másold a járműfotókat a kepek mappába, majd válaszd ki a zónát.")
+    st.caption("Másold a járműfotókat a `kepek` mappába, majd válaszd ki a zónát.")
     zona = zona_valaszto("Beolvasás célzónája", "import_zona")
     if not st.button("Új képek beolvasása"):
         return False
@@ -535,6 +604,16 @@ def uj_kepek_beolvasasa():
     return bool(ujak)
 
 
+def jarmu_torlese(rendszam):
+    try:
+        jegy = database.delete_ticket(rendszam)
+    except (OSError, ValueError) as hiba:
+        st.session_state.jarmu_torles_visszajelzes = False, f"A jármű törlése sikertelen. {hiba}"
+    else:
+        st.session_state.pop("flotta_eredmeny", None)
+        st.session_state.jarmu_torles_visszajelzes = True, f"{jegy['rendszam']} törölve a nyilvántartásból."
+
+
 def jegy_ful(jegyek):
     bal, jobb = st.columns([1, 1.6], gap="medium")
     with bal:
@@ -547,7 +626,7 @@ def jegy_ful(jegyek):
         with st.container(key="panel_ujrakeveres"):
             st.caption("Az újrakeverés lecseréli a jelenlegi jegynyilvántartást a képmappa alapján.")
             ujrakeverve = False
-            if st.button("Alap adatbazis ujrakeverese"):
+            if st.button("Alap adatbázis újrakeverése"):
                 try:
                     reset = getattr(database, "reset_and_randomize_database", None)
                     if not callable(reset):
@@ -566,12 +645,24 @@ def jegy_ful(jegyek):
                     ujrakeverve = True
                     st.success("Az induló járművek újrakeverése kész.")
 
-    if mentve or importalva or ujrakeverve:
-        jegyek = database.get_all_tickets()
+        if mentve or importalva or ujrakeverve:
+            jegyek = database.get_all_tickets()
+        rendezett = sorted(jegyek, key=lambda sor: hely_sorrend(sor, "zona", "hely"))
+        with st.container(key="panel_torles"):
+            st.subheader("Jármű törlése")
+            valasztek = {f"{jegy['rendszam']} – {jegy['hely']}": jegy["rendszam"] for jegy in rendezett}
+            jarmu = st.selectbox("Törlendő jármű", tuple(valasztek), index=None, placeholder="Válassz járművet")
+            st.button(
+                "Kiválasztott jármű törlése", disabled=jarmu is None,
+                on_click=jarmu_torlese, args=(valasztek.get(jarmu),),
+            )
+            visszajelzes = st.session_state.pop("jarmu_torles_visszajelzes", None)
+            if visszajelzes:
+                sikeres, uzenet = visszajelzes
+                (st.success if sikeres else st.error)(uzenet)
 
     with jobb, st.container(key="panel_adatbazis"):
         st.subheader("Parkolási adatbázis")
-        rendezett = sorted(jegyek, key=lambda sor: hely_sorrend(sor, "zona", "hely"))
         tabla = pd.DataFrame(rendezett, columns=list(JEGY_OSZLOPOK))
         tabla["is_green"] = tabla["is_green"].map({True: "Igen", False: "Nem"})
         st.dataframe(tabla.rename(columns=JEGY_OSZLOPOK), width="stretch")
@@ -584,20 +675,20 @@ def terkep_ful(jegyek, robot):
             '<div class="park-jelmagyarazat">'
             '<span style="--jel-szin:#15803d">Érvényes vagy díjmentes</span>'
             '<span style="--jel-szin:#c2410c">Lejárt jegy</span>'
+            '<span style="--jel-szin:#7e22ce">Másik zónára váltott jegy</span>'
             '<span style="--jel-szin:#b91c1c">Hiányzó jegy</span>'
             '<span style="--jel-szin:#64748b">Kézi ellenőrzés</span></div>'
         )
         kozeppont = database.TERKEP_KOZEPPONT
         terkep = folium.Map(location=kozeppont, zoom_start=14, tiles="OpenStreetMap")
         for zona, szin in (("B", "royalblue"), ("A", "crimson")):
-            adat = ZONE_RULES[zona]
             folium.Circle(
                 location=kozeppont,
                 radius=database.ZONA_SUGARAK[zona],
                 color=szin,
                 fill=True,
                 fill_opacity=0.08,
-                tooltip=f"{zona} zóna – {adat['nev']}",
+                tooltip=ZONA_CIMKEK[zona],
             ).add_to(terkep)
 
         most = datetime.now()
@@ -627,15 +718,17 @@ def naplo_ful(naplo):
     with st.container(key="panel_naplo"):
         szuro, letoltes, torles = st.columns([2, 1, 1], vertical_alignment="bottom")
         zona = szuro.selectbox("Zóna szűrése", ("Összes", *ZONE_RULES), key="naplo_zona")
+        if zona != "Összes":
+            tabla = tabla[tabla["zona"] == zona]
         letoltes.download_button(
-            "Naplo letoltese (CSV)",
+            "Napló letöltése (CSV)",
             data=tabla.to_csv(index=False).encode("utf-8-sig"),
             file_name=database.LOG_FAJL,
             mime="text/csv",
-            disabled=not naplo,
+            disabled=tabla.empty,
             on_click="ignore",
         )
-        if torles.button("Naplo uritese", disabled=not naplo):
+        if torles.button("Napló ürítése", disabled=not naplo):
             st.session_state.naplo_urites = True
 
         if st.session_state.get("naplo_urites") and naplo:
@@ -660,8 +753,6 @@ def naplo_ful(naplo):
             st.session_state.pop("naplo_urites", None)
             st.info("Még nincs rögzített ellenőrzés.")
             return
-        if zona != "Összes":
-            tabla = tabla[tabla["zona"] == zona]
         st.dataframe(tabla.iloc[::-1].reset_index(drop=True).rename(columns=NAPLO_OSZLOPOK), width="stretch")
 
 
@@ -686,16 +777,6 @@ def main():
         st.session_state.robot = ParkingRobot()
 
     robot = st.session_state.robot
-    for oldalszam, kulcsok in (
-        (0, ("kep_zona",)),
-        (2, ("jegy_zona", "import_zona")),
-        (4, ("naplo_zona",)),
-    ):
-        if menupont != MENUPONTOK[oldalszam]:
-            for kulcs in kulcsok:
-                if kulcs in st.session_state:
-                    st.session_state[kulcs] = st.session_state[kulcs]
-
     if menupont == MENUPONTOK[0]:
         kep_ful(robot)
     elif menupont == MENUPONTOK[1]:
@@ -715,8 +796,8 @@ def main():
 
     tarifak = [
         (
-            f"{zona} Zona tarifak",
-            f"{forint(szabaly['oradij'])}/ora",
+            f"{zona} Zóna tarifák",
+            f"{forint(szabaly['oradij'])}/óra",
             f"{forint(szabaly['birsag_lejart'])} – {forint(szabaly['birsag_hianyzo'])} bírság",
         )
         for zona, szabaly in ZONE_RULES.items()
@@ -724,9 +805,9 @@ def main():
     osszesen = forint(sum(sor["birsag_osszeg"] for sor in naplo)) if naplo is not None else "–"
     with mutatok:
         mutatosor("allapot", (
-            ("Regisztralt jarmuvek", len(jegyek)),
+            ("Regisztrált járművek", len(jegyek)),
             *tarifak,
-            ("Naplozott birsagok osszesen", osszesen),
+            ("Naplózott bírságok összesen", osszesen),
         ))
 
 

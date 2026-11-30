@@ -3,7 +3,7 @@
 
 Haladó Programozás beadandó, Rózsa Viktor Zsolt (BKN5NQ), Jónás Péter (UL3T7C)
 
-A Streamlit alkalmazás feltöltött járműfotókat ellenőriz, parkolójegyeket kezel, és térképen jeleníti meg a járművek helyét. A díjak és bírságok a beadandó szimulációs szabályai.
+A Streamlit alkalmazás járműfotókat ellenőriz, parkolójegyeket kezel, és térképen jeleníti meg a járművek helyét. A díjak és bírságok a beadandó szimulációs szabályai.
 
 ## Telepítés
 
@@ -19,25 +19,19 @@ A helyi alkalmazás a [localhost:8501](http://localhost:8501) címen érhető el
 
 ## Adatbázis és képimport
 
-Indításkor a gyökérmappában található JPG, JPEG, PNG és WebP fájlok átkerülnek a kepek mappába. Névütközéskor a fájlnév számozott utótagot kap. A parkolo_jegyek.csv első létrehozásakor az alkalmazás a teljes képmappát név szerint rendezi, majd minden képet feldolgoz.
+Indításkor a gyökérmappában található JPG, JPEG, PNG és WebP fájlok átkerülnek a `kepek` mappába. Névütközéskor a fájlnév számozott utótagot kap. Az alkalmazás a `parkolo_jegyek.csv` első létrehozásakor és az alapadatbázis újrakeverésekor feldolgozza a képmappa összes támogatott képét.
 
-| Kép sorszáma | Hely | GPS | Kezdő jegy |
-|---|---|---|---|
-| 1. | A1 | 46.9073, 19.6917 | +2 óra, 1 200 Ft |
-| 2. | A2 | 46.9068, 19.6925 | +3 óra, 1 800 Ft. Zöld rendszámmal +4 óra, 0 Ft |
-| 3. | A3 | 46.9078, 19.6908 | Nincs jegy, 0 Ft |
-| 4. | B1 | 46.9125, 19.6980 | −1 óra, 300 Ft |
-| 5. | B2 | 46.9020, 19.6850 | +2 óra, 600 Ft |
+Az induló adatbázishoz legalább hat kép kell, köztük legalább három normál és egy zöld rendszámúnak felismert járművel. A rendszer véletlenszerűen osztja el a járműveket az A és B zóna között, mindkét zónába legalább hármat helyezve. A normál rendszámú járművek között legalább egy érvényes, egy lejárt és egy hiányzó jegyállapot szerepel. A zöld rendszámú járművek díjmentes státuszt kapnak. Mindkét zóna első öt helyének rögzített GPS-koordinátája van, a további helyek koordinátáit determinisztikus rácseltolás adja.
 
-A további induló képek a következő szabad A zónás helyre kerülnek. Az utólagos importnál a célzóna kiválasztható. Az új, normál rendszámú jármű jegy nélkül kerül a nyilvántartásba, a zöld rendszámú díjmentes. Az import a normalizált rendszám alapján kihagyja a már nyilvántartott járműveket, az olvashatatlan új rendszámokat pedig jelzi. Az első öt hely mindkét zónában rögzített GPS-pontot kap, a további helyek koordinátái determinisztikus eltolásból származnak.
+Az utólagos importnál kiválasztható a célzóna. Az új normál rendszámú jármű jegy nélkül kerül a nyilvántartásba, a zöld rendszámú díjmentes. Az import a normalizált rendszám alapján kihagyja a már nyilvántartott járműveket, az olvashatatlan új rendszámokat pedig jelzi.
 
 ## Felület
 
-- **Kepalapu Ellenorzes**. Válassz zónát, tölts fel egy járműfotót, majd nézd meg a rendszámot, a döntést és az összeget. A nyers OCR-szöveg lenyitható.
-- **Flottaellenorzes**. Egy futásban értékeli az összes nyilvántartott járművet, megjeleníti az összesítést, és rögzíti a döntéseket a naplóban.
-- **Jegyvaltas es Nyilvantartas**. Jegyet rögzíthetsz, megújíthatsz, lejárt jegyet szimulálhatsz, illetve új fotókat olvashatsz be.
-- **Zonaterkep (Kecskemet)**. A zónakörök és az autóikonok a nyilvántartott helyeket mutatják. Az ikonra kattintva megnyílnak a jármű adatai.
-- **Jarorozesi Naplo**. A napló megtekinthető, zónánként szűrhető és teljes CSV-ként letölthető. Az ürítés külön megerősítést igényel.
+- **Képalapú ellenőrzés**. Válassz zónát, majd tölts fel egy járműfotót, vagy válassz mintaképet a `kepek` mappából. Kézzel javíthatod a rendszámot és a zöld jelölést, majd újraértékelheted a döntést. Nyilvántartott rendszámnál a tárolt zöld jelölés érvényes. Egy munkameneten belül a rendszer képenként és zónánként egyszer naplózza az automatikus értékelést, a kézi újraértékeléseket pedig külön rögzíti. A nyers OCR-szöveg lenyitható.
+- **Flottaellenőrzés**. Egy futásban értékeli az összes nyilvántartott járművet, megjeleníti az összesítést, és rögzíti a döntéseket a naplóban.
+- **Jegyváltás és nyilvántartás**. Jegyet rögzíthetsz és újíthatsz meg, lejárt jegyet szimulálhatsz, új fotókat olvashatsz be, vagy törölhetsz egy kiválasztott járművet.
+- **Zónatérkép (Kecskemét)**. A zónakörök és az autóikonok a nyilvántartott helyeket mutatják. Az ikonra kattintva megnyílnak a jármű adatai. A lila jelölés másik zónára váltott jegyet jelent.
+- **Járőrözési napló**. A CSV-letöltés az éppen kiválasztott zónaszűrést követi. Az ürítés külön megerősítést igényel.
 
 | Zóna | Óradíj | Lejárt jegy | Hiányzó jegy |
 |---|---:|---:|---:|

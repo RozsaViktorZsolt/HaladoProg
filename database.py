@@ -40,6 +40,13 @@ def normalize_plate(plate):
     return re.sub(r"[^A-Z0-9]", "", nyers.upper())
 
 
+def _ervenyes_rendszam(plate):
+    rendszam = normalize_plate(plate)
+    if not re.fullmatch(r"(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{4,10}", rendszam):
+        raise ValueError("A rendszám 4–10 betűből és számból álljon.")
+    return rendszam
+
+
 def _format_plate(plate):
     if not plate:
         return NEM_OLVASHATO
@@ -60,17 +67,16 @@ def _olvas_csv(fajl):
 
 
 def _ir_csv(fajl, fejlec, sorok):
-    with NamedTemporaryFile(mode="w", dir=fajl.parent, encoding="utf-8", newline="", delete=False) as temp:
-        temp_ut = Path(temp.name)
-        try:
+    temp = NamedTemporaryFile(mode="w", dir=fajl.parent, encoding="utf-8", newline="", delete=False)
+    temp_ut = Path(temp.name)
+    try:
+        with temp:
             iro = csv.DictWriter(temp, fieldnames=fejlec)
             iro.writeheader()
             iro.writerows(sorok)
-            temp.close()
-            temp_ut.replace(fajl)
-        finally:
-            temp.close()
-            temp_ut.unlink(missing_ok=True)
+        temp_ut.replace(fajl)
+    finally:
+        temp_ut.unlink(missing_ok=True)
 
 
 def get_all_tickets():
@@ -212,9 +218,7 @@ def reset_and_randomize_database(analyze_func: Callable[[str], dict[str, str | b
 
 
 def upsert_ticket(plate, vehicle_type, zone, duration_hours, is_green, *, paid_amount):
-    rendszam = normalize_plate(plate)
-    if not re.fullmatch(r"(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{4,10}", rendszam):
-        raise ValueError("A rendszám 4–10 betűből és számból álljon.")
+    rendszam = _ervenyes_rendszam(plate)
     if zone not in FIX_HELYEK or duration_hours not in (-1, 1, 2, 3):
         raise ValueError("Válassz érvényes zónát és jegyidőtartamot.")
 
@@ -233,6 +237,18 @@ def upsert_ticket(plate, vehicle_type, zone, duration_hours, is_green, *, paid_a
             meglevo.update(jegy)
         else:
             sorok.append(jegy)
+        _ir_csv(PROJEKT_MAPPA / PARKOLO_JEGYEK_FAJL, JEGY_FEJLEC, sorok)
+    return jegy
+
+
+def delete_ticket(plate):
+    rendszam = _ervenyes_rendszam(plate)
+    with _ZAR:
+        sorok = get_all_tickets()
+        jegy = get_ticket_by_plate(rendszam, sorok)
+        if jegy is None:
+            raise ValueError("Ehhez a rendszámhoz nem található parkolójegy.")
+        sorok.remove(jegy)
         _ir_csv(PROJEKT_MAPPA / PARKOLO_JEGYEK_FAJL, JEGY_FEJLEC, sorok)
     return jegy
 

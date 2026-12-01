@@ -1,0 +1,14 @@
+#telepítés
+!pip install -q streamlit ultralytics easyocr opencv-python folium pandas torch torchvision
+!wget -q -O cloudflared-linux-amd64.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+!dpkg -i cloudflared-linux-amd64.deb
+
+#inditas
+!mkdir -p kepek
+!streamlit run app.py &>/content/logs.txt &
+!cloudflared tunnel --url http://localhost:8501
+
+#Ujrainditas
+!pkill -f streamlit
+!rm -f parkolo_jegyek.csv robot_jarorat_log.csv
+!streamlit run app.py &>/content/logs.txt &
